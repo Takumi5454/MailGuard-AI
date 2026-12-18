@@ -36,27 +36,27 @@ class TextAIDetector:
        + подсветка конкретных ИИ/человеческих слов и оборотов внутри каждого фрагмента.
     """
 
-    NUM_SCALE = 2.6
-    TFIDF_SCALE = 0.55
+    NUM_SCALE = 1.8
+    TFIDF_SCALE = 1.0
 
     def __init__(self) -> None:
         self.doc_word_tfidf = TfidfVectorizer(
-            ngram_range=(1, 2), max_features=2500, sublinear_tf=True, min_df=3
+            ngram_range=(1, 2), max_features=8000, sublinear_tf=True, min_df=2
         )
         self.doc_char_tfidf = TfidfVectorizer(
-            analyzer="char_wb", ngram_range=(3, 5), max_features=3000, sublinear_tf=True, min_df=3
+            analyzer="char_wb", ngram_range=(3, 5), max_features=8000, sublinear_tf=True, min_df=2
         )
         self.doc_scaler = StandardScaler()
-        self.doc_clf = LogisticRegression(C=0.6, max_iter=1000, class_weight="balanced")
+        self.doc_clf = LogisticRegression(C=1.0, max_iter=1000, class_weight="balanced")
 
         self.frag_word_tfidf = TfidfVectorizer(
-            ngram_range=(1, 2), max_features=1800, sublinear_tf=True, min_df=3
+            ngram_range=(1, 2), max_features=6000, sublinear_tf=True, min_df=2
         )
         self.frag_char_tfidf = TfidfVectorizer(
-            analyzer="char_wb", ngram_range=(3, 5), max_features=2200, sublinear_tf=True, min_df=3
+            analyzer="char_wb", ngram_range=(3, 5), max_features=6000, sublinear_tf=True, min_df=2
         )
         self.frag_scaler = StandardScaler()
-        self.frag_clf = LogisticRegression(C=0.5, max_iter=1000, class_weight="balanced")
+        self.frag_clf = LogisticRegression(C=0.9, max_iter=1000, class_weight="balanced")
 
         # Параметры переходов линейной цепи (CRF/HMM-сглаживание соседних фрагментов)
         self.stay_prob: float = 0.68
@@ -161,21 +161,50 @@ class TextAIDetector:
     def _human_edit_penalty(frag_text: str, fdict: Dict[str, float]) -> float:
         """
         Оценивает явные признаки живой человеческой правки внутри предложения:
-        сленг/разговорные слова, пропущенная запятая перед союзом, отсутствие точки в конце.
+        сленг/разговорные слова, пропущенная запятая перед союзом, отсутствие точки в обычной прозе
+        (но НЕ штрафует структурированные списки/заголовки LLM с «», —, →, : ).
         """
         penalty = 0.0
         casual = fdict.get("casual_marker_density", 0.0)
-        if casual > 0.0:
+        # Если сленг внутри кавычек («газявы с хрумками») — это цитата, не штрафуем как человеческую речь
+        quoted_citation = ("«" in frag_text and "»" in frag_text) or "→" in frag_text
+        if casual > 0.0 and not quoted_citation:
             penalty += min(0.45, 0.24 * casual)
 
         words = WORD_RE.findall(frag_text)
-        if len(words) >= 5:
+        has_llm_typo = any(ch in frag_text for ch in ("—", "«", "»", "→"))
+        if len(words) >= 5 and not has_llm_typo:
             stripped = frag_text.strip()
-            if stripped and stripped[-1] not in ".!?:;…»\"')":
+            is_bullet_or_header = (
+                stripped.startswith(("-", "•", "*"))
+                or stripped.endswith((":", "—", ")", "»"))
+            )
+            if stripped and not is_bullet_or_header and stripped[-1] not in ".!?:;…»\"')":
                 penalty += 0.20
             if MISSING_COMMA_RU_RE.search(frag_text):
                 penalty += 0.22
         return min(0.65, penalty)
+
+    @staticmethod
+    def _llm_formatting_boost(text: str, feat_dict: Dict[str, float]) -> float:
+        """
+        Учитывает характерное форматирование ответов современных LLM (GPT-4/Gemini/Claude):
+        сочетание длинных тире (—), ёлочек («»), стрелок (→), скобочных пояснений и структурированных двоеточий.
+        """
+        signals = 0
+        if "—" in text:
+            signals += 1
+        if "«" in text and "»" in text:
+            signals += 1
+        if "→" in text:
+            signals += 1
+        if feat_dict.get("parenthetical_ratio", 0.0) >= 0.25:
+            signals += 1
+        if feat_dict.get("colon_semicolon_ratio", 0.0) >= 0.35:
+            signals += 1
+        if signals >= 3 and feat_dict.get("casual_marker_density", 0.0) < 0.25:
+            return 0.28 if signals >= 4 else 0.18
+        return 0.0
 
     def predict(
         self,
@@ -233,14 +262,9 @@ class TextAIDetector:
             if neural_doc_prob is not None
             else ml_doc_prob
         )
-        # Если короткий текст сочетает типографику LLM (— и «») + скобочные пояснения без разговорных маркеров
-        if (
-            feat_dict.get("em_dash_ratio", 0.0) >= 0.5
-            and feat_dict.get("parenthetical_ratio", 0.0) >= 0.2
-            and feat_dict.get("casual_marker_density", 0.0) == 0.0
-            and feat_dict.get("punctuation_cleanliness", 0.0) >= 0.95
-        ):
-            doc_prob = min(0.95, doc_prob + 0.25)
+        doc_boost = self._llm_formatting_boost(text, feat_dict)
+        if doc_boost > 0.0:
+            doc_prob = min(0.97, doc_prob + doc_boost)
 
         # Вклад интерпретируемых числовых признаков (coef * scaled_x) + нейросеть
         n_text_cols = X_w.shape[1] + X_c.shape[1]
@@ -283,13 +307,15 @@ class TextAIDetector:
             ml_frag_probs = [float(p) for p in self.frag_clf.predict_proba(X_frag)[:, 1]]
 
             if neural_frag_probs and len(neural_frag_probs) == len(ml_frag_probs):
-                w_frag_neural = 0.90 if is_ru else 0.55
+                w_frag_neural = 0.75 if is_ru else 0.55
                 raw_probs = []
                 for fspan, np_p, ml_p, (_, fdict) in zip(
                     raw_frags, neural_frag_probs, ml_frag_probs, f_vecs_and_dicts
                 ):
                     p_mix = w_frag_neural * np_p + (1.0 - w_frag_neural) * ml_p
                     p_adj = p_mix - self._human_edit_penalty(fspan.text, fdict)
+                    if doc_boost > 0.0 and any(ch in fspan.text for ch in ("—", "«", "»", "→", ":")):
+                        p_adj += doc_boost * 0.85
                     raw_probs.append(float(np.clip(p_adj, 0.01, 0.99)))
             else:
                 raw_probs = ml_frag_probs

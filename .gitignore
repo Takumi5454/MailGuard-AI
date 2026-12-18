@@ -15,4 +15,5 @@ artifacts/hf_models/
 data/eml/
 data/splits/
 data/samples/
+data/llmtrace_*.jsonl
 outputs/

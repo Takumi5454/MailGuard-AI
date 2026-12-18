@@ -270,8 +270,10 @@ def segment_zones_and_fragments(
                 )
 
     # Разбиение каждой зоны на предложения/фрагменты с точными символьными индексами
+    # Не разрываем нумерованные списки ("1. Текст", "2. Текст") и отбрасываем пустую пунктуацию
     fragments: List[TextSpan] = []
-    sent_splitter = re.compile(r"(?<=[.!?…])\s+|\n+")
+    sent_splitter = re.compile(r"(?<!\b\d)(?<!\b\d\d)(?<=[.!?…])\s+|\n+")
+    has_word_re = re.compile(r"[A-Za-zА-Яа-яЁё0-9]")
 
     zone_order = ["subject", "greeting", "body", "closing", "signature"]
     for zname in zone_order:
@@ -279,14 +281,15 @@ def segment_zones_and_fragments(
         if not zspan or not zspan.text.strip():
             continue
         if zname in ("subject", "greeting", "signature"):
-            fragments.append(
-                TextSpan(
-                    zone=zname,
-                    text=zspan.text,
-                    char_start=zspan.char_start,
-                    char_end=zspan.char_end,
+            if has_word_re.search(zspan.text):
+                fragments.append(
+                    TextSpan(
+                        zone=zname,
+                        text=zspan.text,
+                        char_start=zspan.char_start,
+                        char_end=zspan.char_end,
+                    )
                 )
-            )
             continue
 
         # Разбиваем body / closing на предложения
@@ -294,7 +297,7 @@ def segment_zones_and_fragments(
         ztext = zspan.text
         for m in sent_splitter.finditer(ztext):
             chunk = ztext[pos : m.start()]
-            if chunk.strip():
+            if chunk.strip() and has_word_re.search(chunk):
                 lead = len(chunk) - len(chunk.lstrip())
                 stripped = chunk.strip()
                 c_start = zspan.char_start + pos + lead
@@ -304,7 +307,7 @@ def segment_zones_and_fragments(
                 )
             pos = m.end()
         tail = ztext[pos:]
-        if tail.strip():
+        if tail.strip() and has_word_re.search(tail):
             lead = len(tail) - len(tail.lstrip())
             stripped = tail.strip()
             c_start = zspan.char_start + pos + lead

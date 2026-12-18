@@ -11,7 +11,7 @@ import numpy as np
 from sklearn.metrics import f1_score
 
 from mailguard.config import settings
-from mailguard.eml_parser import parse_eml_file
+from mailguard.eml_parser import parse_eml_file, parse_raw_text
 from mailguard.models.ensemble import MailGuardPipeline
 from mailguard.models.html_model import HtmlAIDetector
 from mailguard.models.image_model import ImageAIDetector
@@ -76,6 +76,54 @@ def train_all_models(
             for im in parsed.images:
                 img_bytes_list.append(im.data)
                 img_labels.append(int(row["image_label"]))
+
+    # Дополняем обучение реальным мульти-LLM датасетом LLMTrace (GPT-4o, DeepSeek-R1, Qwen, GigaChat, YandexGPT, Gemma, Human)
+    llmtrace_cls_path = d_dir / "llmtrace_real.jsonl"
+    if llmtrace_cls_path.exists():
+        with llmtrace_cls_path.open("r", encoding="utf-8") as lf:
+            for line in lf:
+                if not line.strip():
+                    continue
+                item = json.loads(line)
+                txt = item.get("text", "").strip()
+                lbl = int(item.get("label", 0))
+                if len(txt) < 40:
+                    continue
+                doc_texts.append(txt)
+                doc_labels.append(lbl)
+                doc_masking.append((0, 0))
+                # Берём предложения из реальных документов для обучения фрагментного классификатора
+                p_real = parse_raw_text(txt)
+                for frag in p_real.fragments[:8]:
+                    if len(frag.text) >= 20:
+                        frag_texts.append(frag.text)
+                        frag_labels.append(lbl)
+
+    # Реальные смешанные тексты с символьными интервалами ИИ (LLMTrace_detection)
+    llmtrace_int_path = d_dir / "llmtrace_intervals.jsonl"
+    if llmtrace_int_path.exists():
+        with llmtrace_int_path.open("r", encoding="utf-8") as df:
+            for line in df:
+                if not line.strip():
+                    continue
+                item = json.loads(line)
+                txt = (item.get("text") or "").strip()
+                intervals = item.get("ai_char_intervals") or []
+                if len(txt) < 40:
+                    continue
+                p_int = parse_raw_text(txt)
+                for frag in p_int.fragments:
+                    if len(frag.text) < 15:
+                        continue
+                    # Вычисляем долю пересечения фрагмента с истинными ИИ-интервалами
+                    f_len = max(1, frag.char_end - frag.char_start)
+                    overlap = 0
+                    for a_st, a_en in intervals:
+                        ov = min(frag.char_end, a_en) - max(frag.char_start, a_st)
+                        if ov > 0:
+                            overlap += ov
+                    frag_texts.append(frag.text)
+                    frag_labels.append(1 if (overlap / f_len) >= 0.4 else 0)
 
     # Обучение 3 моделей
     text_model = TextAIDetector()
