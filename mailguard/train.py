@@ -77,10 +77,12 @@ def train_all_models(
                 img_bytes_list.append(im.data)
                 img_labels.append(int(row["image_label"]))
 
-    # Дополняем обучение реальным мульти-LLM датасетом LLMTrace (GPT-4o, DeepSeek-R1, Qwen, GigaChat, YandexGPT, Gemma, Human)
-    llmtrace_cls_path = d_dir / "llmtrace_real.jsonl"
-    if llmtrace_cls_path.exists():
-        with llmtrace_cls_path.open("r", encoding="utf-8") as lf:
+    # Дополняем обучение реальными открытыми датасетами: LLMTrace (RU) и RoFT (EN)
+    for ext_name in ("llmtrace_real.jsonl", "roft_train.jsonl"):
+        ext_path = d_dir / ext_name
+        if not ext_path.exists():
+            continue
+        with ext_path.open("r", encoding="utf-8") as lf:
             for line in lf:
                 if not line.strip():
                     continue
@@ -92,9 +94,8 @@ def train_all_models(
                 doc_texts.append(txt)
                 doc_labels.append(lbl)
                 doc_masking.append((0, 0))
-                # Берём предложения из реальных документов для обучения фрагментного классификатора
                 p_real = parse_raw_text(txt)
-                for frag in p_real.fragments[:8]:
+                for frag in p_real.fragments[:6]:
                     if len(frag.text) >= 20:
                         frag_texts.append(frag.text)
                         frag_labels.append(lbl)

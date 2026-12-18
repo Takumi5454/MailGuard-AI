@@ -1,7 +1,7 @@
 {
   "test_samples": 80,
   "calibrated_threshold": 0.43,
-  "avg_latency_ms": 132.65,
+  "avg_latency_ms": 138.54,
   "overall": {
     "roc_auc": 0.9956,
     "precision": 1.0,
@@ -19,7 +19,7 @@
     }
   },
   "per_model_roc_auc": {
-    "text_model": 0.9844,
+    "text_model": 0.9856,
     "html_model": 1.0,
     "image_model": 1.0
   },

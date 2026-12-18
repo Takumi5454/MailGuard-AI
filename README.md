@@ -75,6 +75,7 @@ docker compose up --build
 │   ├── dataset.py            # Генератор, дедупликатор и разбиение датасета
 │   ├── train.py              # Обучение и калибровка порогов на val
 │   ├── evaluate.py           # Расчёт метрик ТЗ и графики (reports/)
+│   ├── benchmark.py          # Внешний бенчмарк на LLMTrace, RoFT и Defactify
 │   └── cli.py                # Командная строка (`python -m mailguard`)
 ├── api/app.py                # FastAPI бэкенд (/api/analyze/eml, /text, /html, /image)
 ├── web/                      # Минималистичный веб-интерфейс

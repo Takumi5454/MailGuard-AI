@@ -1,10 +1,10 @@
 {
-  "training_time_sec": 25.44,
+  "training_time_sec": 28.23,
   "train_samples": 238,
   "val_samples": 79,
   "text_model": {
-    "doc_samples": 2203.0,
-    "frag_samples": 17996.0,
+    "doc_samples": 2954.0,
+    "frag_samples": 17788.0,
     "doc_vocab_size": 8000.0
   },
   "html_model": {
@@ -18,7 +18,7 @@
     "decision_threshold": 0.43,
     "fragment_threshold": 0.5,
     "explanation_threshold": 0.38,
-    "val_f1_at_threshold": 0.9459,
+    "val_f1_at_threshold": 0.9333,
     "val_samples": 79,
     "weights": {
       "text": 0.55,
