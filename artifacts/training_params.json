@@ -1,0 +1,29 @@
+{
+  "training_time_sec": 18.84,
+  "train_samples": 238,
+  "val_samples": 79,
+  "text_model": {
+    "doc_samples": 238.0,
+    "frag_samples": 2036.0,
+    "doc_vocab_size": 2035.0
+  },
+  "html_model": {
+    "html_samples": 190.0,
+    "tag_vocab_size": 112.0
+  },
+  "image_model": {
+    "image_samples": 106.0
+  },
+  "calibration": {
+    "decision_threshold": 0.51,
+    "fragment_threshold": 0.5,
+    "explanation_threshold": 0.46,
+    "val_f1_at_threshold": 0.9315,
+    "val_samples": 79,
+    "weights": {
+      "text": 0.55,
+      "html": 0.25,
+      "image": 0.2
+    }
+  }
+}

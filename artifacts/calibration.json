@@ -1,0 +1,12 @@
+{
+  "decision_threshold": 0.51,
+  "fragment_threshold": 0.5,
+  "explanation_threshold": 0.46,
+  "val_f1_at_threshold": 0.9315,
+  "val_samples": 79,
+  "weights": {
+    "text": 0.55,
+    "html": 0.25,
+    "image": 0.2
+  }
+}

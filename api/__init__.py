@@ -1,0 +1,1 @@
+"""FastAPI сервер MailGuard AI."""

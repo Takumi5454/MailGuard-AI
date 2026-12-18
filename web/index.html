@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MailGuard — Детектор AI-генерации писем</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="header">
+      <h1>MailGuard</h1>
+      <span class="header-sub">Анализ писем EML · Текст · HTML · Изображения</span>
+    </header>
+
+    <div class="card">
+      <div class="mode-bar" role="tablist">
+        <button class="mode-btn active" data-mode="eml">Файл .eml</button>
+        <button class="mode-btn" data-mode="text">Текст</button>
+        <button class="mode-btn" data-mode="html">HTML</button>
+        <button class="mode-btn" data-mode="image">Изображение</button>
+      </div>
+
+      <!-- EML -->
+      <div id="mode-eml" class="mode-pane active">
+        <div id="eml-dropzone" class="dropzone">
+          <div class="dropzone-main">Перетащите файл .eml или нажмите для выбора</div>
+          <div class="dropzone-hint">Анализируются текст по фрагментам, HTML-разметка и вложенные изображения</div>
+          <input id="eml-input" type="file" accept=".eml,message/rfc822" hidden />
+        </div>
+        <div id="demo-samples" class="samples-row"></div>
+      </div>
+
+      <!-- TEXT (с подсветкой прямо внутри самого текстового поля) -->
+      <div id="mode-text" class="mode-pane">
+        <input id="text-subject" type="text" placeholder="Тема письма (необязательно)" />
+        <div id="text-editor-wrap">
+          <textarea id="text-input" rows="8" placeholder="Вставьте текст письма или любой текст для проверки..."></textarea>
+        </div>
+        <div id="text-highlighted-wrap" class="hidden">
+          <div class="legend" style="margin-bottom:8px;">
+            <span><span class="swatch" style="background:#fee2e2;border:1px solid #ef4444"></span>ИИ</span>
+            <span><span class="swatch" style="background:#dcfce7;border:1px solid #22c55e"></span>Человек</span>
+            <span><span class="swatch" style="background:#fca5a5"></span>Маркер ИИ</span>
+            <span><span class="swatch" style="background:#86efac"></span>Маркер человека</span>
+          </div>
+          <div id="text-inline-canvas" class="text-canvas"></div>
+        </div>
+        <div class="actions" style="margin-top:10px;">
+          <button id="btn-analyze-text" class="btn">Проверить текст</button>
+          <button id="btn-edit-text" class="btn-ghost hidden">Редактировать текст</button>
+          <button id="btn-text-mixed" class="btn-ghost">Пример: смешанный текст</button>
+        </div>
+      </div>
+
+      <!-- HTML -->
+      <div id="mode-html" class="mode-pane">
+        <textarea id="html-input" class="mono" rows="8" placeholder="Вставьте исходный HTML-код письма..."></textarea>
+        <div class="actions">
+          <button id="btn-analyze-html" class="btn">Проверить HTML</button>
+          <button id="btn-html-ai" class="btn-ghost">Пример: HTML от LLM</button>
+          <button id="btn-html-esp" class="btn-ghost">Пример: реальная рассылка</button>
+        </div>
+      </div>
+
+      <!-- IMAGE -->
+      <div id="mode-image" class="mode-pane">
+        <div id="img-dropzone" class="dropzone">
+          <div class="dropzone-main">Перетащите изображение (PNG / JPEG / WEBP) или нажмите для выбора</div>
+          <div class="dropzone-hint">Проверка нейросетью (ViT), EXIF, C2PA-метаданных и 2D FFT-спектра</div>
+          <input id="img-input" type="file" accept="image/*" hidden />
+        </div>
+      </div>
+    </div>
+
+    <div id="result-area" class="hidden"></div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "dataset_version": "1.0.0",
+  "seed": 42,
+  "total_generated": 400,
+  "total_after_deduplication": 397,
+  "splits": {
+    "train": 238,
+    "val": 79,
+    "test": 80
+  },
+  "categories": [
+    "human_corporate",
+    "human_marketing",
+    "ai_full",
+    "ai_partial"
+  ],
+  "fields": {
+    "label": "Бинарная метка: 0 = Human-Written, 1 = AI-Generated",
+    "category": "human_corporate | human_marketing | ai_full | ai_partial",
+    "generation_method": "human | human_marketing | full_ai | partial_ai_edit",
+    "generator_model": "Модель-генератор или none",
+    "language": "ru | en",
+    "ai_zones": "Перечень сгенерированных зон письма",
+    "ai_char_spans": "Символьные интервалы [start, end] сгенерированных фрагментов",
+    "html_label": "0/1/null — метка HTML-разметки",
+    "image_label": "0/1/null — метка изображения"
+  }
+}

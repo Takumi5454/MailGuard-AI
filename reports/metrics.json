@@ -1,0 +1,35 @@
+{
+  "test_samples": 80,
+  "calibrated_threshold": 0.51,
+  "avg_latency_ms": 153.71,
+  "overall": {
+    "roc_auc": 0.9978,
+    "precision": 1.0,
+    "recall": 0.9,
+    "f1": 0.9474,
+    "fpr_human": 0.0,
+    "fpr_marketing": 0.0,
+    "partial_vs_human_roc_auc": 0.9956,
+    "char_localization_f1": 0.9636,
+    "masked_roc_auc": 0.9978,
+    "bootstrap_95ci": {
+      "low": 0.9917,
+      "high": 1.0,
+      "width": 0.0083
+    }
+  },
+  "per_model_roc_auc": {
+    "text_model": 0.9894,
+    "html_model": 1.0,
+    "image_model": 1.0
+  },
+  "tz_compliance": {
+    "roc_auc_ge_0_70": true,
+    "f1_ge_0_70": true,
+    "fpr_human_le_0_20": true,
+    "fpr_marketing_le_0_20": true,
+    "partial_auc_ge_0_70": true,
+    "char_f1_ge_0_60": true,
+    "latency_le_1000ms": true
+  }
+}

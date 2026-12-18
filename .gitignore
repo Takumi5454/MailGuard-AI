@@ -1,0 +1,18 @@
+# Python & virtualenv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets & OS files
+.env
+.DS_Store
+
+# Heavy HuggingFace weights (auto-downloaded on first run into artifacts/hf_models/)
+artifacts/hf_models/
+
+# Generated training dataset & temporary outputs (reproducible via `python -m mailguard generate-data`)
+data/eml/
+data/splits/
+data/samples/
+outputs/
