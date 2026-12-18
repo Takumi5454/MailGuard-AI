@@ -116,7 +116,7 @@ HUMAN_CASUAL_MARKERS = [
     "sorry", "quick question", "can u", "pls", "lmk", "ping me", "cheers", "honestly", "yeah",
 ]
 
-# Типичные человеческие небрежности пунктуации/регистра (LLM почти никогда так не ошибается)
+# Пропуск запятой учитываем вместе с другими признаками разговорной речи.
 MISSING_COMMA_RU_RE = re.compile(
     r"[а-яё]{3,}\s+(?:что|чтобы|который|которая|которое|которые|потому\s+что|когда|если)\b",
     re.IGNORECASE,
@@ -218,7 +218,7 @@ def find_word_level_highlights(text: str) -> List[Dict[str, object]]:
             hits.append({"start": m.start(), "end": m.end(), "type": "ai", "reason": "пассивная/причастная форма"})
 
     for m in re.finditer(r"[—«»]", text):
-        hits.append({"start": m.start(), "end": m.end(), "type": "ai", "reason": "типографика ИИ"})
+        hits.append({"start": m.start(), "end": m.end(), "type": "ai", "reason": "типографский знак"})
 
     for marker in HUMAN_CASUAL_MARKERS:
         pat = re.compile(r"\b" + re.escape(marker) + r"\b", re.IGNORECASE)

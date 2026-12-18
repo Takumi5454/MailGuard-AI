@@ -28,6 +28,8 @@ AI_CLASS_PATTERNS = re.compile(
 
 # Типичные комментарии, которые вставляют LLM при генерации HTML
 AI_COMMENT_PATTERNS = re.compile(
+    r"^\s*(?:header|footer|hero|cta|logo|banner|content|services|preheader|"
+    r"заголовок|кнопка|баннер|логотип|контент|основной блок)\s*[:!?-]?\s*$|"
     r"(header\s*section|main\s*content|footer\s*section|call\s*to\s*action|"
     r"cta\s*button|email\s*container|responsive\s*styles|hero\s*banner|"
     r"шапка|основной\s*контент|подвал|кнопка\s*действия)",
@@ -75,7 +77,7 @@ HTML_FEATURE_LABELS_RU: Dict[str, str] = {
     "ai_comment_hits": "Типовые структурные ИИ-комментарии (<!-- Header Section -->)",
     "ai_class_hits": "Шаблонные ИИ-классы CSS (email-container, cta-button)",
     "real_client_hits": "Маркеры реальных почтовых клиентов и ESP (MSO/Gmail/UTM)",
-    "indentation_regularity": "Идеальная регулярность отступов кода (форматирование LLM)",
+    "indentation_regularity": "Доля строк с чётным отступом",
     "text_to_html_ratio": "Отношение полезного текста к объёму HTML-разметки",
     "link_count_log": "Количество гиперссылок",
     "img_tag_count_log": "Количество тегов <img>",
@@ -145,12 +147,17 @@ def extract_html_features(html_str: str) -> Tuple[np.ndarray, Dict[str, float]]:
 
     comments = soup.find_all(string=lambda s: isinstance(s, Comment))
     comment_count = len(comments)
-    ai_comment_hits = sum(1 for c in comments if AI_COMMENT_PATTERNS.search(str(c)))
+    # Условные комментарии Outlook и скрытый HTML встречаются в обычных
+    # рассылках. Считаем только короткие подписи к секциям.
+    ai_comment_hits = sum(
+        1 for c in comments if len(c) <= 100 and "<" not in c
+        and not c.lstrip().lower().startswith("[if") and AI_COMMENT_PATTERNS.search(str(c))
+    )
 
     ai_class_hits = len(AI_CLASS_PATTERNS.findall(html_str))
     real_client_hits = len(REAL_CLIENT_PATTERNS.findall(html_str))
 
-    # Регулярность отступов: LLM почти всегда выдаёт ровно 2 или 4 пробела
+    # Делимость отступов на два даёт лишь косвенную оценку регулярности.
     lines = [ln for ln in html_str.splitlines() if ln.strip()]
     indents = [len(ln) - len(ln.lstrip(" ")) for ln in lines if ln.startswith(" ")]
     if len(indents) >= 4:

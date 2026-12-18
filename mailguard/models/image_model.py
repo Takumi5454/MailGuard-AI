@@ -40,7 +40,7 @@ class ImageAIDetector:
 
     def __init__(self) -> None:
         self.scaler = StandardScaler()
-        self.lr = LogisticRegression(C=1.5, max_iter=1000, class_weight="balanced")
+        self.lr = LogisticRegression(alpha=1 / 1.5, max_iter=1000, class_weight="balanced")
         self.rf = RandomForestClassifier(
             n_estimators=120, max_depth=8, random_state=42, class_weight="balanced"
         )
@@ -66,6 +66,8 @@ class ImageAIDetector:
     ) -> ImageAssessment:
         vec, feat_dict, meta_info, (width, height) = extract_image_features(image_bytes)
 
+        if not width or not height:
+            raise ValueError("Не удалось прочитать изображение")
         X_scaled = self.scaler.transform(vec.reshape(1, -1))
         p_lr = float(self.lr.predict_proba(X_scaled)[0, 1])
         p_rf = float(self.rf.predict_proba(vec.reshape(1, -1))[0, 1])
@@ -82,8 +84,7 @@ class ImageAIDetector:
             )
         # Детерминированное усиление при явных криптографических/метаданных маркерах ИИ
         if meta_info["c2pa_detected"]:
-            prob = max(prob, 0.96)
-            reasons.append("Обнаружена подпись Content Credentials / C2PA (маркер генеративного ИИ)")
+            reasons.append("Найден маркер C2PA. Подлинность подписи и происхождение не проверялись")
         if meta_info["ai_markers_found"]:
             prob = max(prob, 0.94)
             markers_str = ", ".join(meta_info["ai_markers_found"][:4])

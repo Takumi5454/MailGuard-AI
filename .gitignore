@@ -17,7 +17,9 @@ data/splits/
 data/samples/
 data/llmtrace_*.jsonl
 data/roft_*.jsonl
-data/defactify_val/
-data/defactify_val.json
+data/defactify_*
+data/synthetic.zip
+*.eml
+!demo_files/eml/*.eml
 data/case1/
 outputs/

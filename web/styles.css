@@ -283,7 +283,9 @@ input[type="text"]:focus, textarea:focus { border-color: var(--text); }
   background: #fff;
   font-size: 14.5px;
   line-height: 1.9;
+  /* Сохраняем абзацы, но не даём длинной ссылке растянуть страницу. */
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .seg {
@@ -293,18 +295,7 @@ input[type="text"]:focus, textarea:focus { border-color: var(--text); }
   cursor: help;
 }
 .seg-ai { background: var(--ai-bg); border-bottom: 2px solid var(--ai-border); }
-.seg-mid { background: var(--mid-bg); border-bottom: 2px solid var(--mid-border); }
 .seg-human { background: var(--human-bg); border-bottom: 2px solid var(--human-border); }
-
-.seg-pct {
-  font-size: 11px;
-  font-weight: 600;
-  margin-left: 4px;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.78);
-  color: var(--text);
-}
 
 .w-ai {
   background: var(--ai-word);

@@ -69,15 +69,27 @@ def _bootstrap_roc_auc_ci(
 
 
 def _apply_masking_attack(raw_bytes: bytes) -> bytes:
-    """Сценарий маскировки AI-признаков: вставка zero-width пробелов и замена тире."""
-    try:
-        txt = raw_bytes.decode("utf-8", errors="ignore")
-        # Вставляем zero-width space в текст и убираем длинные тире
-        masked = txt.replace("—", "-").replace("«", '"').replace("»", '"')
-        masked = masked.replace(" и ", " \u200bи ")
-        return masked.encode("utf-8")
-    except Exception:
-        return raw_bytes
+    """Меняем видимый текст обеих MIME-альтернатив, сохраняя вложения."""
+    from email import policy
+    from email.parser import BytesParser
+    from mailguard.eml_parser import _decode_payload_bytes
+
+    message = BytesParser(policy=policy.default).parsebytes(raw_bytes)
+    for part in message.walk():
+        if part.get_content_type() not in ("text/plain", "text/html") or part.is_attachment():
+            continue
+        data = part.get_payload(decode=True)
+        if not data:
+            continue
+        text = _decode_payload_bytes(data, part.get_content_charset())
+        masked = text.translate(str.maketrans('—«»', '-""'))
+        # Вставка вне тегов работает и для английских писем.
+        if part.get_content_subtype() == "html":
+            masked = masked.replace(">", ">\u200b", 1)
+        else:
+            masked = "\u200b" + masked
+        part.set_content(masked, subtype=part.get_content_subtype(), charset="utf-8")
+    return message.as_bytes()
 
 
 def _save_plots(
@@ -183,10 +195,13 @@ def evaluate_models(
     masked_scores: List[float] = []
     latencies_ms: List[float] = []
 
+    zone_hits = {}
+    partial_f1s = []
     for row in test_rows:
+        started = time.perf_counter()
         eml_path = d_dir / row["eml_path"]
         raw_bytes = eml_path.read_bytes()
-        parsed = parse_eml_file(eml_path)
+        parsed = parse_eml_bytes(raw_bytes, file_id=row["file_id"])
         res = pipe.analyze_parsed(parsed, include_thumbnails=False)
 
         y_true.append(int(row["label"]))
@@ -194,7 +209,7 @@ def evaluate_models(
         preds.append(1 if res.is_ai_generated else 0)
         cats.append(row["category"])
         text_scores.append(res.model_breakdown.text_probability)
-        latencies_ms.append(res.processing_time_ms)
+        latencies_ms.append((time.perf_counter() - started) * 1000)
 
         if row.get("html_label") is not None and res.model_breakdown.html_probability is not None:
             html_true.append(int(row["html_label"]))
@@ -211,6 +226,10 @@ def evaluate_models(
             ]
             cf1 = _char_level_f1(len(parsed.text_clean), row.get("ai_char_spans", []), pred_spans)
             char_f1s.append(cf1)
+            if row["category"] == "ai_partial":
+                partial_f1s.append(cf1)
+            for zone in row["ai_zones"]:
+                zone_hits.setdefault(zone, []).append(zone in res.flagged_zones)
 
         # Сценарий маскировки
         masked_parsed = parse_eml_bytes(_apply_masking_attack(raw_bytes), file_id=row["file_id"])
@@ -258,6 +277,8 @@ def evaluate_models(
     }
     _save_plots(y_arr, s_arr, p_arr, model_aucs, r_dir)
 
+    # Каждая зона весит одинаково, даже если подписей меньше, чем тел писем.
+    recall_by_zone = {name: float(np.mean(values)) for name, values in zone_hits.items()}
     metrics = {
         "test_samples": len(test_rows),
         "calibrated_threshold": pipe.decision_threshold,
@@ -271,6 +292,10 @@ def evaluate_models(
             "fpr_marketing": round(fpr_marketing, 4),
             "partial_vs_human_roc_auc": round(partial_auc, 4),
             "char_localization_f1": round(char_f1_mean, 4),
+            "zone_recall": recall_by_zone,
+            "macro_zone_recall": round(float(np.mean(list(recall_by_zone.values()))), 4),
+            "partial_char_f1": round(float(np.mean(partial_f1s)), 4),
+            "masked_auc_ratio": round(masked_auc / roc_auc, 4) if roc_auc else None,
             "masked_roc_auc": round(masked_auc, 4),
             "bootstrap_95ci": {"low": ci_lo, "high": ci_hi, "width": ci_width},
         },
@@ -296,9 +321,9 @@ def evaluate_models(
 
     md = f"""# Отчёт о качестве моделей MailGuard AI (Test)
 
-- **Тестовая выборка:** {metrics['test_samples']} писем EML (RU + EN)
+- **Тестовая выборка:** {metrics['test_samples']} шаблонных писем EML (RU + EN). Шаблоны общие с train.
 - **Калиброванный порог (по val):** `{metrics['calibrated_threshold']}`
-- **Среднее время анализа 1 письма (CPU):** `{metrics['avg_latency_ms']} мс` (требование ТЗ: ≤ 1000 мс)
+- **Среднее время анализа 1 письма с разбором MIME:** `{metrics['avg_latency_ms']} мс` (требование ТЗ: ≤ 1000 мс)
 
 ## Выполнение требований ТЗ (Таблица 3)
 
@@ -310,8 +335,11 @@ def evaluate_models(
 | FPR на легитимном маркетинге | ≤ 0.20 | **{metrics['overall']['fpr_marketing']:.4f}** | {'✅' if metrics['tz_compliance']['fpr_marketing_le_0_20'] else '❌'} |
 | ROC-AUC (частичный ИИ vs человек) | ≥ 0.70 | **{metrics['overall']['partial_vs_human_roc_auc']:.4f}** | {'✅' if metrics['tz_compliance']['partial_auc_ge_0_70'] else '❌'} |
 | Локализация фрагментов (F1 по символам) | ≥ 0.60 | **{metrics['overall']['char_localization_f1']:.4f}** | {'✅' if metrics['tz_compliance']['char_f1_ge_0_60'] else '❌'} |
-| Сохранность ROC-AUC при маскировке | — | **{metrics['overall']['masked_roc_auc']:.4f}** | ✅ |
-| 95% ДИ ROC-AUC (бутстреп, 1000 итер.) | — | `[{ci_lo:.4f}, {ci_hi:.4f}]` (ширина `{ci_width:.4f}`) | ✅ |
+| Полнота по зонам (макро) | — | {metrics['overall']['macro_zone_recall']} | — |
+| F1 по символам только на смешанных | — | {metrics['overall']['partial_char_f1']} | — |
+| Доля сохранённого ROC-AUC | — | {metrics['overall']['masked_auc_ratio']} | — |
+| ROC-AUC при маскировке | — | **{metrics['overall']['masked_roc_auc']:.4f}** | — |
+| 95% ДИ ROC-AUC (бутстреп, 1000 итер.) | — | `[{ci_lo:.4f}, {ci_hi:.4f}]` (ширина `{ci_width:.4f}`) | — |
 
 ## Качество отдельных моделей ансамбля (ROC-AUC)
 

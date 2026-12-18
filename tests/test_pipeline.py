@@ -105,3 +105,81 @@ def test_real_chat_ai_and_human_generalization() -> None:
     )
     res_human = pipe.analyze_text(human_chat_text)
     assert res_human.ai_index <= 0.40, f"Expected Human <= 0.40, got {res_human.ai_index}"
+
+
+def test_encoded_masking_keeps_attachment():
+    """Проверяем изменение декодированного текста, а не случайных байтов MIME."""
+    from email.message import EmailMessage
+    from mailguard.evaluate import _apply_masking_attack
+
+    msg = EmailMessage()
+    msg.set_content("Текст — пример", cte="base64")
+    msg.add_attachment(b"image", maintype="image", subtype="png")
+    parsed = parse_eml_bytes(_apply_masking_attack(msg.as_bytes()))
+    assert parsed.text_clean == "Текст - пример"
+    assert parsed.invisible_char_count == 1
+    assert parsed.images[0].data == b"image"
+
+
+def test_single_image_and_invalid_upload():
+    parsed = parse_eml_bytes(b"Content-Type: image/png\r\n\r\nbytes")
+    assert len(parsed.images) == 1 and not parsed.text_clean
+    client = TestClient(app)
+    assert client.post("/api/analyze/image", files={"file": ("x.png", b"bad")}).status_code == 422
+    assert client.post("/api/analyze/eml", files={"file": ("x", b"")}).status_code == 400
+    assert client.post("/api/analyze/text", json={"text": " "}).status_code == 400
+
+
+def test_numbered_lists_and_offsets():
+    from mailguard.eml_parser import parse_raw_text
+
+    parsed = parse_raw_text("1. Первый пункт.\n12. Второй пункт.\n\nКонец.", subject="План")
+    assert [f.text for f in parsed.fragments][1:3] == ["1. Первый пункт.", "12. Второй пункт."]
+    for f in parsed.fragments:
+        assert parsed.text_clean[f.char_start:f.char_end] == f.text
+
+
+def test_conditional_comments_are_not_section_labels():
+    from mailguard.features.html_features import extract_html_features
+
+    html = "<!--[if mso]>Header Section<![endif]--><!-- CTA --><!-- Подвал -->"
+    assert extract_html_features(html)[1]["ai_comment_hits"] == 2
+
+
+def test_external_duplicates(tmp_path):
+    import json
+    from mailguard.benchmark import _test_rows
+
+    train = tmp_path / "roft_train.jsonl"
+    test = tmp_path / "roft_test.jsonl"
+    train.write_text(json.dumps({"text": "Same text"}))
+    test.write_text("\n".join(json.dumps({"text": t}) for t in ("same  TEXT", "New", "New")))
+    assert _test_rows(test) == ([{"text": "New"}], 2)
+
+
+def test_c2pa_alone_does_not_name_a_generator():
+    from io import BytesIO
+    from PIL import Image, PngImagePlugin
+    from mailguard.features.image_features import extract_image_features
+
+    image = BytesIO()
+    meta = PngImagePlugin.PngInfo()
+    meta.add_text("origin", "c2pa")
+    Image.new("RGB", (32, 32)).save(image, format="PNG", pnginfo=meta)
+    info = extract_image_features(image.getvalue())[2]
+    assert info["c2pa_detected"] and not info["ai_markers_found"]
+
+
+def test_mixed_demo_keeps_both_human_edges():
+    text = (PROJECT_ROOT / "demo_files/text/2_mixed_human_and_ai.txt").read_text()
+    result = MailGuardPipeline.load().analyze_text(text)
+    assert [f.label for f in result.fragments] == [
+        "Human-Written", "AI-Generated", "AI-Generated", "Human-Written"
+    ]
+
+
+def test_english_truncation_marker():
+    from mailguard.features.english import english_features
+
+    text = "The final sentence may have been cut by the dataset author"
+    assert english_features(text) == english_features(text + ".")

@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libxml2 libxslt1.1 libjpeg62-turbo zlib1g \
+    libgomp1 libxml2 libxslt1.1 libjpeg62-turbo zlib1g \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY mailguard ./mailguard
 COPY api ./api
 COPY web ./web
-COPY artifacts/text_model.joblib artifacts/html_model.joblib artifacts/image_model.joblib artifacts/calibration.json ./artifacts/
+COPY artifacts/text_model.joblib artifacts/html_model.joblib artifacts/image_model.joblib artifacts/calibration.json artifacts/training_params.json ./artifacts/
 COPY reports ./reports
 COPY demo_files ./demo_files
 

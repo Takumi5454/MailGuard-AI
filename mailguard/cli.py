@@ -26,7 +26,7 @@ logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
 
 @app.command("generate-data")
 def cmd_generate_data(
-    n_samples: int = typer.Option(360, help="Количество генерируемых писем EML"),
+    n_samples: int = typer.Option(400, min=20, help="Количество генерируемых писем EML"),
     seed: int = typer.Option(42, help="Фиксированное зерно случайности"),
 ) -> None:
     """Генерирует размеченный датасет (EML + HTML + изображения), дедуплицирует и разбивает на train/val/test."""
@@ -123,7 +123,7 @@ def cmd_analyze_dir(
         if p.is_file()
         and not p.name.startswith(".")
         and "__MACOSX" not in p.parts
-        and p.suffix.lower() not in (".pdf", ".zip", ".7z", ".json", ".csv", ".md", ".png", ".jpg")
+        and p.suffix.lower() in ("", ".eml")
     )
     if not eml_files:
         console.print(f"[yellow]Файлы писем не найдены в {input_dir}[/yellow]")
@@ -131,18 +131,25 @@ def cmd_analyze_dir(
 
     summary_items = []
     errors = []
-    for fpath in eml_files:
+    for number, fpath in enumerate(eml_files, 1):
+        if number % 100 == 0:
+            logging.info("Обработка письма %d из %d", number, len(eml_files))
         try:
             res = pipe.analyze_eml_file(fpath, use_llm=use_llm)
             data = res.model_dump()
             for im in data.get("images", []):
                 im["thumbnail_b64"] = None
-            (output_dir / f"{fpath.stem}.json").write_text(
+            # В разных каталогах могут лежать письма с одинаковым именем.
+            relative = fpath.relative_to(input_dir)
+            target = output_dir / relative.parent / (relative.name + ".json")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
                 json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             summary_items.append(
                 {
                     "file_id": res.file_id,
+                    "source": relative.as_posix(),
                     "ai_index": res.ai_index,
                     "verdict": res.verdict,
                     "is_ai_generated": res.is_ai_generated,

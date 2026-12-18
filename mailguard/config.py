@@ -25,7 +25,7 @@ class Settings:
     explanation_threshold: float = float(os.getenv("MAILGUARD_EXPLANATION_THRESHOLD", "0.45"))
     fragment_threshold: float = float(os.getenv("MAILGUARD_FRAGMENT_THRESHOLD", "0.50"))
 
-    # Веса ансамбля трёх моделей (текст, HTML, изображения)
+    # Для письма без вложений или HTML ансамбль пересчитывает сумму весов. (текст, HTML, изображения)
     weight_text: float = float(os.getenv("MAILGUARD_WEIGHT_TEXT", "0.55"))
     weight_html: float = float(os.getenv("MAILGUARD_WEIGHT_HTML", "0.25"))
     weight_image: float = float(os.getenv("MAILGUARD_WEIGHT_IMAGE", "0.20"))

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import io
+import os
+from threading import RLock
+from functools import wraps
 import logging
 from pathlib import Path
 from typing import List, Optional
@@ -122,12 +125,28 @@ class NeuralImageBackend:
             return None
 
 
+# Веб-запросы могут прийти одновременно. Второй запрос должен дождаться
+# загрузки весов, иначе он получит другой состав ансамбля.
+_lock = RLock()
+
+
+def _serialized(loader):
+    @wraps(loader)
+    def load(*args, **kwargs):
+        if os.getenv("MAILGUARD_FEATURES_ONLY") == "1":
+            return None
+        with _lock:
+            return loader(*args, **kwargs)
+    return load
+
+
 _text_backend: Optional[NeuralTextBackend] = None
 _image_backend: Optional[NeuralImageBackend] = None
 _text_checked = False
 _image_checked = False
 
 
+@_serialized
 def get_neural_text_backend(artifacts_dir: Optional[Path] = None) -> Optional[NeuralTextBackend]:
     global _text_backend, _text_checked
     if _text_checked:
@@ -142,6 +161,7 @@ def get_neural_text_backend(artifacts_dir: Optional[Path] = None) -> Optional[Ne
     return _text_backend
 
 
+@_serialized
 def get_neural_image_backend(artifacts_dir: Optional[Path] = None) -> Optional[NeuralImageBackend]:
     global _image_backend, _image_checked
     if _image_checked:

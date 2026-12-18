@@ -1,3 +1,22 @@
+// Для всех форм показываем ошибки в одном месте, рядом с результатом.
+async function request(url, options) {
+  const status = document.querySelector("#status");
+  status.textContent = "Идёт анализ…";
+  try {
+    const response = await fetch(url, options);
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(typeof error.detail === "string" ? error.detail : "Проверьте размер и формат данных");
+    }
+    status.textContent = "";
+    return response;
+  } catch (error) {
+    status.textContent = error.message;
+    document.querySelector("#result-area").classList.add("hidden");
+    return null;
+  }
+}
+
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
@@ -12,43 +31,51 @@ function esc(str) {
     .replace(/"/g, "&quot;");
 }
 
-function scoreColor(p) {
-  if (p >= 0.60) return "#dc2626";
-  if (p >= 0.45) return "#d97706";
+function scoreColor(p, threshold = 0.5) {
+  if (p >= threshold) return "#dc2626";
   return "#16a34a";
 }
 
-function renderFragmentInnerHtml(text, wordHighlights) {
-  if (!wordHighlights || !wordHighlights.length) return esc(text);
+function renderFragmentInnerHtml(source, wordHighlights) {
+  // Python считает символы Unicode, а JS индексирует строку в единицах UTF-16.
+  // После символа за пределами BMP обычный slice сдвинул бы все метки.
+  const text = Array.from(source);
+  if (!wordHighlights || !wordHighlights.length) return esc(source);
   let out = "";
   let pos = 0;
   for (const h of wordHighlights) {
     const st = Math.max(pos, h.start);
     const en = Math.min(text.length, h.end);
-    if (st > pos) out += esc(text.slice(pos, st));
+    if (st > pos) out += esc(text.slice(pos, st).join(""));
     if (en > st) {
       const cls = h.type === "ai" ? "w-ai" : "w-human";
-      out += `<mark class="${cls}" title="${esc(h.reason)}">${esc(text.slice(st, en))}</mark>`;
+      out += `<mark class="${cls}" title="${esc(h.reason)}">${esc(text.slice(st, en).join(""))}</mark>`;
     }
     pos = Math.max(pos, en);
   }
-  if (pos < text.length) out += esc(text.slice(pos));
+  if (pos < text.length) out += esc(text.slice(pos).join(""));
   return out;
 }
 
-function buildHighlightedSpans(fragments) {
+function buildHighlightedSpans(fragments, fullText) {
+  const chars = Array.from(fullText);
+  let cursor = 0;
   if (!fragments || !fragments.length) {
     return `<div class="muted">Текстовые фрагменты отсутствуют.</div>`;
   }
-  return fragments.map((f) => {
+  // Пробелы и пустые строки между предложениями в разметку не входят.
+  const result = fragments.map((f) => {
+    const gap = esc(chars.slice(cursor, f.char_start).join(""));
+    cursor = f.char_end;
     const p = f.ai_probability;
     const pct = Math.round(p * 100);
-    const cls = f.label === "AI-Generated" || p >= 0.55 ? "seg-ai" : p >= 0.42 ? "seg-mid" : "seg-human";
+    const cls = f.label === "AI-Generated" ? "seg-ai" : "seg-human";
     const authorRu = f.label === "AI-Generated" ? "ИИ" : "Человек";
     const tip = `${authorRu} (${pct}%) · зона: ${f.zone} · символы ${f.char_start}–${f.char_end} · ${(f.key_signals || []).join(", ")}`;
     const inner = renderFragmentInnerHtml(f.text, f.word_highlights);
-    return `<span class="seg ${cls}" title="${esc(tip)}">${inner}<span class="seg-pct">${pct}%</span></span> `;
+    return gap + `<span class="seg ${cls}" title="${esc(tip)}">${inner}</span>`;
   }).join("");
+  return result + esc(chars.slice(cursor).join(""));
 }
 
 function renderEmailResult(data, inlineMode = false) {
@@ -64,14 +91,14 @@ function renderEmailResult(data, inlineMode = false) {
     $("#text-editor-wrap").classList.add("hidden");
     $("#text-highlighted-wrap").classList.remove("hidden");
     $("#btn-edit-text").classList.remove("hidden");
-    $("#text-inline-canvas").innerHTML = buildHighlightedSpans(data.fragments);
+    $("#text-inline-canvas").innerHTML = buildHighlightedSpans(data.fragments, data.full_text);
   }
 
   const zonesRows = (data.zones || []).map((z) => `
     <tr>
       <td><strong>${esc(z.zone_ru)}</strong></td>
       <td class="muted">[${z.char_start}:${z.char_end}]</td>
-      <td style="color:${scoreColor(z.ai_probability)};font-weight:600;">${Math.round(z.ai_probability * 100)}%</td>
+      <td style="color:${z.is_flagged ? "#dc2626" : "#16a34a"};font-weight:600;">${Math.round(z.ai_probability * 100)}%</td>
       <td class="muted">${esc((z.reasons || []).join(", "))}</td>
     </tr>
   `).join("");
@@ -115,7 +142,7 @@ function renderEmailResult(data, inlineMode = false) {
         <span><span class="swatch" style="background:#fca5a5"></span>Маркер ИИ</span>
         <span><span class="swatch" style="background:#86efac"></span>Маркер человека</span>
       </div>
-      <div class="text-canvas">${buildHighlightedSpans(data.fragments)}</div>
+      <div class="text-canvas">${buildHighlightedSpans(data.fragments, data.full_text)}</div>
     </div>
   ` : "";
 
@@ -126,10 +153,10 @@ function renderEmailResult(data, inlineMode = false) {
           <span class="verdict-tag ${data.is_ai_generated ? "ai" : "human"}">${esc(data.verdict)}</span>
           <span class="muted" style="margin-left:10px;">порог ${Math.round(data.threshold * 100)}% · ${data.processing_time_ms} мс</span>
         </div>
-        <div class="score-big" style="color:${scoreColor(data.ai_index)}">${pct}% ИИ</div>
+        <div class="score-big" style="color:${scoreColor(data.ai_index, data.threshold)}">${pct}% ИИ</div>
       </div>
       <div class="bar-track">
-        <div class="bar-fill" style="width:${pct}%;background:${scoreColor(data.ai_index)}"></div>
+        <div class="bar-fill" style="width:${pct}%;background:${scoreColor(data.ai_index, data.threshold)}"></div>
       </div>
       <div class="submodels">
         <div class="submodel-box"><span>Текст</span><strong>${fmtProb(mb.text_probability)}</strong></div>
@@ -203,6 +230,7 @@ window.downloadLastJson = () => {
   a.href = URL.createObjectURL(blob);
   a.download = `${lastFileId.replace(/\.eml$/i, "")}.json`;
   a.click();
+  URL.revokeObjectURL(a.href);
 };
 
 // Mode switching
@@ -210,6 +238,7 @@ $$(".mode-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     $$(".mode-btn").forEach((b) => b.classList.remove("active"));
     $$(".mode-pane").forEach((p) => p.classList.remove("active"));
+    $("#result-area").classList.add("hidden");
     btn.classList.add("active");
     $(`#mode-${btn.dataset.mode}`).classList.add("active");
   });
@@ -228,7 +257,8 @@ $("#text-inline-canvas").addEventListener("dblclick", showTextEditor);
 // Load demo EML links
 async function loadSamples() {
   try {
-    const res = await fetch("/api/samples");
+    const res = await request("/api/samples");
+    if (!res) return;
     const samples = await res.json();
     if (!samples.length) return;
     $("#demo-samples").innerHTML =
@@ -236,19 +266,21 @@ async function loadSamples() {
       samples.map((s) => `<button class="sample-link" data-id="${s.id}">${esc(s.title)}</button>`).join("");
     $$(".sample-link").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const r = await fetch(`/api/samples/${btn.dataset.id}/analyze`, { method: "POST" });
-        renderEmailResult(await r.json(), false);
+        const r = await request(`/api/samples/${btn.dataset.id}/analyze`, { method: "POST" });
+        if (r) renderEmailResult(await r.json(), false);
       });
     });
-  } catch (_) {}
+  } catch (_) {
+    $("#status").textContent = "Не удалось загрузить примеры";
+  }
 }
 
 // EML upload
 async function sendEml(file) {
   const fd = new FormData();
   fd.append("file", file);
-  const r = await fetch("/api/analyze/eml", { method: "POST", body: fd });
-  renderEmailResult(await r.json(), false);
+  const r = await request("/api/analyze/eml", { method: "POST", body: fd });
+  if (r) renderEmailResult(await r.json(), false);
 }
 const emlDz = $("#eml-dropzone");
 const emlInput = $("#eml-input");
@@ -266,12 +298,12 @@ $("#btn-analyze-text").addEventListener("click", async () => {
   const text = $("#text-input").value.trim();
   const subject = $("#text-subject").value.trim();
   if (!text) return;
-  const r = await fetch("/api/analyze/text", {
+  const r = await request("/api/analyze/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ subject, text }),
   });
-  renderEmailResult(await r.json(), true);
+  if (r) renderEmailResult(await r.json(), true);
 });
 
 $("#btn-text-mixed").addEventListener("click", () => {
@@ -288,11 +320,12 @@ $("#btn-text-mixed").addEventListener("click", () => {
 $("#btn-analyze-html").addEventListener("click", async () => {
   const html = $("#html-input").value.trim();
   if (!html) return;
-  const r = await fetch("/api/analyze/html", {
+  const r = await request("/api/analyze/html", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ html }),
   });
+  if (!r) return;
   const d = await r.json();
   renderSimpleResult("HTML-разметка", d.ai_probability, d.verdict, d.reasons, "", d);
 });
@@ -322,7 +355,8 @@ $("#btn-html-esp").addEventListener("click", () => {
 async function sendImg(file) {
   const fd = new FormData();
   fd.append("file", file);
-  const r = await fetch("/api/analyze/image", { method: "POST", body: fd });
+  const r = await request("/api/analyze/image", { method: "POST", body: fd });
+  if (!r) return;
   const im = await r.json();
   const extra = im.thumbnail_b64
     ? `<div style="display:flex;gap:14px;align-items:center;margin:10px 0;"><img class="img-thumb" src="${im.thumbnail_b64}" /><div class="muted">${esc(im.filename)} · ${im.width}×${im.height} · EXIF камеры: ${im.metadata_flags?.camera_exif_present ? "да" : "нет"} · C2PA: ${im.metadata_flags?.c2pa_detected ? "да" : "нет"}</div></div>`

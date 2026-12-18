@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -11,7 +12,7 @@ import numpy as np
 from sklearn.metrics import f1_score
 
 from mailguard.config import settings
-from mailguard.eml_parser import parse_eml_file, parse_raw_text
+from mailguard.eml_parser import parse_eml_file, parse_raw_text, preprocess_text
 from mailguard.models.ensemble import MailGuardPipeline
 from mailguard.models.html_model import HtmlAIDetector
 from mailguard.models.image_model import ImageAIDetector
@@ -78,6 +79,11 @@ def train_all_models(
                 img_labels.append(int(row["image_label"]))
 
     # Дополняем обучение реальными открытыми датасетами: LLMTrace (RU) и RoFT (EN)
+    # В RoFT нет почтовых приветствий и подписей. Оставляем в обучении
+    # английские письма из train, чтобы модель видела и этот жанр.
+    english = {text: label for text, label, row in zip(doc_texts, doc_labels, train_rows)
+               if row["language"] == "en"}
+    seen = set()
     for ext_name in ("llmtrace_real.jsonl", "roft_train.jsonl"):
         ext_path = d_dir / ext_name
         if not ext_path.exists():
@@ -89,6 +95,13 @@ def train_all_models(
                 item = json.loads(line)
                 txt = item.get("text", "").strip()
                 lbl = int(item.get("label", 0))
+                key = " ".join(txt.casefold().split())
+                if key in seen:
+                    continue
+                seen.add(key)
+                if ext_name == "roft_train.jsonl":
+                    txt = txt.replace("_SEP_", "\n")
+                    english[txt] = lbl
                 if len(txt) < 40:
                     continue
                 doc_texts.append(txt)
@@ -108,10 +121,22 @@ def train_all_models(
                 if not line.strip():
                     continue
                 item = json.loads(line)
-                txt = (item.get("text") or "").strip()
+                txt = item.get("text") or ""
                 intervals = item.get("ai_char_intervals") or []
+                key = " ".join(txt.casefold().split())
+                if key in seen:
+                    continue
+                seen.add(key)
                 if len(txt) < 40:
                     continue
+                # Интервалы в корпусе относятся к исходной строке. Переносим
+                # обе границы в ту же систему координат, что и парсер.
+                def offset(i):
+                    prefix = txt[:i]
+                    if not prefix.strip():
+                        return 0
+                    return len(preprocess_text(prefix + "X")[0]) - 1
+                intervals = [(offset(a), offset(b)) for a, b in intervals]
                 p_int = parse_raw_text(txt)
                 for frag in p_int.fragments:
                     if len(frag.text) < 15:
@@ -129,6 +154,23 @@ def train_all_models(
     # Обучение 3 моделей
     text_model = TextAIDetector()
     text_stats = text_model.fit(doc_texts, doc_labels, doc_masking, frag_texts, frag_labels)
+
+    if len(set(english.values())) == 2:
+        text_model.fit_english(list(english), list(english.values()))
+        text_stats["english_samples"] = len(english)
+
+    # Письмо может быть свёрстано таблицами даже после генерации.
+    # Даём модели пары с одним и тем же оформлением. Меняются только
+    # комментарии к секциям. Все исходные шаблоны взяты из train.
+    for source, label in list(zip(html_samples, html_labels)):
+        if label or "<table" not in source:
+            continue
+        table = "<!DOCTYPE html>\n" + source.replace("<tr>", "\n  <tr>")
+        html_samples.append(table.replace("<table", "<!--[if mso]><![endif]--><table"))
+        html_labels.append(0)
+        sections = iter(["Header", "Main Content", "CTA", "Footer"])
+        html_samples.append(re.sub("<tr>", lambda _: f"<!-- {next(sections)} --><tr>", table, count=4))
+        html_labels.append(1)
 
     html_model = HtmlAIDetector()
     html_stats = html_model.fit(html_samples, html_labels)
@@ -161,7 +203,8 @@ def train_all_models(
         human_mask = y_true == 0
         fpr = float(np.mean(preds[human_mask] == 1)) if np.any(human_mask) else 0.0
         cur_f1 = float(f1_score(y_true, preds, zero_division=0))
-        if fpr <= 0.20:
+        marketing = np.asarray(val_cats) == "human_marketing"
+        if fpr <= 0.20 and (not marketing.any() or preds[marketing].mean() <= 0.20):
             candidates.append((float(round(thr, 3)), cur_f1))
             if cur_f1 > best_f1:
                 best_f1 = cur_f1
@@ -202,6 +245,14 @@ def train_all_models(
     elapsed = round(time.perf_counter() - t0, 2)
     summary = {
         "training_time_sec": elapsed,
+        "classifiers": {
+            name: model.get_params(deep=False)
+            for name, model in {
+                "document": text_model.doc_clf, "fragment": text_model.frag_clf,
+                "english": text_model.english, "html": html_model.clf,
+                "image_lr": image_model.lr, "image_rf": image_model.rf,
+            }.items() if model is not None
+        },
         "train_samples": len(train_rows),
         "val_samples": len(val_rows),
         "text_model": text_stats,

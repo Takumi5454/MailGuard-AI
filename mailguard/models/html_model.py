@@ -30,7 +30,7 @@ class HtmlAIDetector:
     def __init__(self) -> None:
         self.tag_tfidf = TfidfVectorizer(ngram_range=(1, 3), max_features=2000, sublinear_tf=True)
         self.scaler = StandardScaler()
-        self.clf = LogisticRegression(C=1.5, max_iter=1000, class_weight="balanced")
+        self.clf = LogisticRegression(alpha=1 / 1.5, max_iter=1000, class_weight="balanced")
         self.is_fitted: bool = False
 
     def fit(self, html_samples: List[str], labels: List[int]) -> Dict[str, float]:
@@ -59,9 +59,17 @@ class HtmlAIDetector:
         tag_seq = html_to_tag_sequence(html_str)
         X_tags = self.tag_tfidf.transform([tag_seq])
         num_vec, feat_dict = extract_html_features(html_str)
-        X_num = self.scaler.transform(num_vec.reshape(1, -1))
+        # Десятки повторов одного атрибута в большой рассылке не должны
+        # давать больший вклад, чем все остальные признаки вместе.
+        X_num = np.clip(self.scaler.transform(num_vec.reshape(1, -1)), -3, 3)
         X = hstack([X_tags, csr_matrix(X_num * 1.5)]).tocsr()
         prob = float(self.clf.predict_proba(X)[0, 1])
+
+        # Несколько подписанных секций дают дополнительный сигнал, даже
+        # если письмо свёрстано таблицами. Одна подпись ничего не решает.
+        hits = feat_dict["ai_comment_hits"]
+        if hits >= 3 and feat_dict["indentation_regularity"] >= 0.85:
+            prob = max(prob, min(0.80, 0.50 + hits * 0.04))
 
         reasons: List[str] = []
         if feat_dict["ai_comment_hits"] > 0:

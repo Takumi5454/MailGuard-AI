@@ -34,6 +34,7 @@ def build_russian_explanation(
     ]
 
     # Зоны с признаками генерации
+    # Зона может привлечь внимание даже при низком общем индексе.
     flagged_zones = [z for z in zones if z.is_flagged]
     if flagged_zones:
         zone_desc = ", ".join(

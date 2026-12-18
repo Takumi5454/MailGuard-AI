@@ -74,6 +74,11 @@ class MailGuardPipeline:
         """Опциональная оценка локальной OpenAI-совместимой LLM с ретраями и таймаутом (ТЗ п. 4.2.2)."""
         if not self.cfg.llm_base_url or not text.strip():
             return None
+        # Даже при ошибке в .env содержимое письма остаётся на этой машине.
+        from urllib.parse import urlsplit
+        endpoint = urlsplit(self.cfg.llm_base_url)
+        if endpoint.hostname not in {"localhost", "127.0.0.1", "::1"} or endpoint.scheme not in {"http", "https"}:
+            return None
         url = self.cfg.llm_base_url.rstrip("/") + "/chat/completions"
         headers = {"Content-Type": "application/json"}
         if self.cfg.llm_api_key:
@@ -94,12 +99,14 @@ class MailGuardPipeline:
         }
         for attempt in range(2):
             try:
-                with httpx.Client(timeout=self.cfg.llm_timeout) as client:
+                with httpx.Client(timeout=min(180, self.cfg.llm_timeout), trust_env=False) as client:
                     resp = client.post(url, headers=headers, json=payload)
                     resp.raise_for_status()
                     content = resp.json()["choices"][0]["message"]["content"]
                     parsed = json.loads(content[content.find("{") : content.rfind("}") + 1])
-                    return float(parsed["ai_probability"])
+                    score = float(parsed["ai_probability"])
+                    if 0 <= score <= 1:
+                        return score
             except Exception as exc:
                 logger.warning("LLM API attempt %d failed: %s", attempt + 1, exc)
         return None
@@ -124,13 +131,17 @@ class MailGuardPipeline:
         # Модель 3: Изображения
         image_assessments: List[ImageAssessment] = []
         for img in parsed.images:
-            im_res = self.image_model.predict(
-                img.data,
-                filename=img.filename,
-                content_type=img.content_type,
-                is_inline=img.is_inline,
-                include_thumbnail=include_thumbnails,
-            )
+            try:
+                im_res = self.image_model.predict(
+                    img.data,
+                    filename=img.filename,
+                    content_type=img.content_type,
+                    is_inline=img.is_inline,
+                    include_thumbnail=include_thumbnails,
+                )
+            except ValueError:
+                parsed.parse_warnings.append("Пропущено повреждённое изображение")
+                continue
             image_assessments.append(im_res)
 
         img_prob: Optional[float] = None

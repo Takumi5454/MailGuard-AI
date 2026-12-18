@@ -7,10 +7,9 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from mailguard.config import PROJECT_ROOT, settings
 from mailguard.models.ensemble import MailGuardPipeline
@@ -24,20 +23,13 @@ app = FastAPI(
     version="1.0.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 _pipeline: MailGuardPipeline | None = None
 
 
 def get_pipeline() -> MailGuardPipeline:
     global _pipeline
     if _pipeline is None:
-        if not (settings.artifacts_dir / "text_model.joblib").exists():
+        if not _models_ready():
             raise HTTPException(
                 status_code=503,
                 detail="Модели ещё не обучены. Запустите `python -m mailguard train`.",
@@ -47,12 +39,12 @@ def get_pipeline() -> MailGuardPipeline:
 
 
 class TextAnalyzeRequest(BaseModel):
-    subject: str = ""
-    text: str
+    subject: str = Field("", max_length=1000)
+    text: str = Field(max_length=50000)
 
 
 class HtmlAnalyzeRequest(BaseModel):
-    html: str
+    html: str = Field(max_length=1000000)
 
 
 DEMO_SAMPLES = {
@@ -72,45 +64,61 @@ DEMO_SAMPLES = {
         "file": "3_human_corporate.eml",
         "title": "Живое письмо человека",
         "badge": "Human",
-        "description": "Обычное рабочее письмо сотрудника с реальным фото (EXIF камеры)",
+        "description": "Обычное рабочее письмо сотрудника с тестовым изображением (EXIF камеры)",
     },
     "demo_marketing_legit": {
         "file": "4_human_marketing_legit.eml",
         "title": "Легитимная рассылка (Маркетинг)",
         "badge": "Marketing",
-        "description": "Настоящая маркетинговая ESP-рассылка (проверка на ложные срабатывания)",
+        "description": "Демонстрационная маркетинговая ESP-рассылка (проверка на ложные срабатывания)",
     },
 }
 
 DEMO_EML_DIR = PROJECT_ROOT / "demo_files" / "eml"
 
 
+def _models_ready() -> bool:
+    return all((settings.artifacts_dir / name).is_file() for name in (
+        "text_model.joblib", "html_model.joblib", "image_model.joblib", "calibration.json"
+    ))
+
+
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
-    ready = (settings.artifacts_dir / "text_model.joblib").exists()
-    return {"status": "ok", "models_loaded": ready, "version": "1.0.0"}
+    ready = _models_ready()
+    return {"status": "ok" if ready else "incomplete", "models_loaded": ready, "version": "1.0.0"}
+
+
+# Обработчики файлов синхронные. FastAPI запускает их в пуле потоков,
+# поэтому долгий разбор MIME не блокирует ответы сервера на другие запросы.
+def _read_upload(upload: UploadFile) -> bytes:
+    limit = 16 * 1024 * 1024
+    raw = upload.file.read(limit + 1)
+    if len(raw) > limit:
+        raise HTTPException(413, "Файл больше 16 МБ")
+    if not raw:
+        raise HTTPException(400, "Загружен пустой файл")
+    return raw
 
 
 @app.post("/api/analyze/eml")
-async def analyze_eml(file: UploadFile = File(...), use_llm: bool = False) -> Dict[str, Any]:
+def analyze_eml(file: UploadFile = File(...), use_llm: bool = False) -> Dict[str, Any]:
     """Принимает файл .eml и возвращает полный JSON анализа (ТЗ п. 4.1.6)."""
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Загружен пустой файл")
+    raw = _read_upload(file)
     pipe = get_pipeline()
     res = pipe.analyze_eml_bytes(raw, file_id=file.filename or "uploaded.eml", use_llm=use_llm)
     return res.model_dump()
 
 
 @app.post("/api/analyze/batch")
-async def analyze_batch(files: List[UploadFile] = File(...)) -> Dict[str, Any]:
+def analyze_batch(files: List[UploadFile] = File(...)) -> Dict[str, Any]:
     """Пакетный анализ нескольких .eml файлов."""
     pipe = get_pipeline()
     results = []
     errors = []
     for f in files:
         try:
-            raw = await f.read()
+            raw = _read_upload(f)
             res = pipe.analyze_eml_bytes(raw, file_id=f.filename or "email.eml")
             results.append(res.model_dump())
         except Exception as exc:
@@ -145,17 +153,17 @@ def analyze_html(req: HtmlAnalyzeRequest) -> Dict[str, Any]:
 
 
 @app.post("/api/analyze/image")
-async def analyze_image(file: UploadFile = File(...)) -> Dict[str, Any]:
+def analyze_image(file: UploadFile = File(...)) -> Dict[str, Any]:
     """Анализ изображения (EXIF/C2PA + 2D FFT + шумовой анализ + ML)."""
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Загружено пустое изображение")
+    raw = _read_upload(file)
     pipe = get_pipeline()
-    res = pipe.analyze_image(
-        raw,
-        filename=file.filename or "image.png",
-        content_type=file.content_type or "image/png",
-    )
+    try:
+        res = pipe.analyze_image(
+            raw, filename=file.filename or "image.png",
+            content_type=file.content_type or "image/png",
+        )
+    except ValueError as exc:
+        raise HTTPException(422, "Не удалось прочитать изображение") from exc
     return res.model_dump()
 
 

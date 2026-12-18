@@ -1,0 +1,22 @@
+{
+  "ru": {
+    "ai_inside_human": {
+      "n": 56,
+      "ai_char_f1": 0.6798
+    },
+    "human_inside_ai": {
+      "n": 56,
+      "ai_char_f1": 0.8146
+    }
+  },
+  "en": {
+    "ai_inside_human": {
+      "n": 58,
+      "ai_char_f1": 0.6141
+    },
+    "human_inside_ai": {
+      "n": 58,
+      "ai_char_f1": 0.789
+    }
+  }
+}

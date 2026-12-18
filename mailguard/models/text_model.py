@@ -10,6 +10,8 @@ import joblib
 import numpy as np
 from scipy.sparse import csr_matrix, hstack
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.ensemble import GradientBoostingClassifier
+from mailguard.features.english import english_features
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
@@ -28,13 +30,7 @@ from mailguard.schemas import FeatureContribution, FragmentAssessment
 
 
 class TextAIDetector:
-    """
-    Двухуровневая интерпретируемая модель анализа текста:
-    1) Документный классификатор: 26 универсальных стилометрических/морфологических признаков
-       + регуляризованные char/word n-граммы -> LogisticRegression (обобщается на любые тексты LLM).
-    2) Фрагментный классификатор: оценка предложений + линейно-цепное Viterbi-сглаживание (аналог CRF)
-       + подсветка конкретных ИИ/человеческих слов и оборотов внутри каждого фрагмента.
-    """
+    """Оценивает документ и его предложения. Для зон собирает оценки предложений."""
 
     NUM_SCALE = 1.8
     TFIDF_SCALE = 1.0
@@ -47,7 +43,7 @@ class TextAIDetector:
             analyzer="char_wb", ngram_range=(3, 5), max_features=8000, sublinear_tf=True, min_df=2
         )
         self.doc_scaler = StandardScaler()
-        self.doc_clf = LogisticRegression(C=1.0, max_iter=1000, class_weight="balanced")
+        self.doc_clf = LogisticRegression(alpha=1 / 1.0, max_iter=1000, class_weight="balanced")
 
         self.frag_word_tfidf = TfidfVectorizer(
             ngram_range=(1, 2), max_features=6000, sublinear_tf=True, min_df=2
@@ -56,11 +52,18 @@ class TextAIDetector:
             analyzer="char_wb", ngram_range=(3, 5), max_features=6000, sublinear_tf=True, min_df=2
         )
         self.frag_scaler = StandardScaler()
-        self.frag_clf = LogisticRegression(C=0.9, max_iter=1000, class_weight="balanced")
+        self.frag_clf = LogisticRegression(alpha=1 / 0.9, max_iter=1000, class_weight="balanced")
 
-        # Параметры переходов линейной цепи (CRF/HMM-сглаживание соседних фрагментов)
-        self.stay_prob: float = 0.68
+        # Если английского корпуса нет, остаётся общая линейная модель.
+        self.english = None
         self.is_fitted: bool = False
+
+    def fit_english(self, texts: List[str], labels: List[int]) -> None:
+        # Небольшие деревья учитывают сочетания признаков, например повторы
+        # вместе с однообразной длиной предложений. Словарь конкретной темы не нужен.
+        self.english = GradientBoostingClassifier(
+            n_estimators=90, max_depth=2, min_samples_leaf=10, random_state=42
+        ).fit([english_features(t) for t in texts], labels)
 
     def fit(
         self,
@@ -99,11 +102,7 @@ class TextAIDetector:
         }
 
     def _viterbi_smooth(self, emission_probs: List[float]) -> Tuple[List[float], List[int]]:
-        """
-        Краесохраняющее сглаживание + декодирование Витерби:
-        сохраняет резкие переходы между человеком и ИИ (не размывает вставленные фрагменты!),
-        сглаживая только близкие по вероятности соседние предложения.
-        """
+        """Сглаживаем близкие оценки внутри одной зоны, затем выбираем путь Витерби."""
         n = len(emission_probs)
         if n == 0:
             return [], []
@@ -125,7 +124,7 @@ class TextAIDetector:
                 p_smooth = p
             smoothed.append(float(np.clip(p_smooth, 0.0, 1.0)))
 
-        # Декодирование Витерби с умеренной ценой перехода (позволяет чётко выделять одиночные вставки)
+        # Переходы фиксированы. Витерби помогает только вблизи порога.
         stay = math.log(0.60)
         switch = math.log(0.40)
         eps = 1e-6
@@ -159,14 +158,10 @@ class TextAIDetector:
 
     @staticmethod
     def _human_edit_penalty(frag_text: str, fdict: Dict[str, float]) -> float:
-        """
-        Оценивает явные признаки живой человеческой правки внутри предложения:
-        сленг/разговорные слова, пропущенная запятая перед союзом, отсутствие точки в обычной прозе
-        (но НЕ штрафует структурированные списки/заголовки LLM с «», —, →, : ).
-        """
+        """Снижаем оценку за разговорную лексику и пропуски пунктуации в прозе."""
         penalty = 0.0
         casual = fdict.get("casual_marker_density", 0.0)
-        # Если сленг внутри кавычек («газявы с хрумками») — это цитата, не штрафуем как человеческую речь
+        # Разговорное слово в цитате может принадлежать другому автору.
         quoted_citation = ("«" in frag_text and "»" in frag_text) or "→" in frag_text
         if casual > 0.0 and not quoted_citation:
             penalty += min(0.45, 0.24 * casual)
@@ -226,7 +221,8 @@ class TextAIDetector:
         ml_doc_prob = float(self.doc_clf.predict_proba(X_doc)[0, 1])
 
         raw_frags: List[TextSpan] = parsed.fragments
-        neural = get_neural_text_backend()
+        is_ru = parsed.language != "en"
+        neural = get_neural_text_backend() if is_ru else None
         neural_doc_prob: float | None = None
         neural_frag_probs: List[float] = []
         if neural is not None:
@@ -235,11 +231,11 @@ class TextAIDetector:
             pair_texts: List[str] = []
             for idx, f in enumerate(raw_frags):
                 if len(WORD_RE.findall(f.text)) < 8 and len(raw_frags) > 1:
-                    nb_text = (
-                        raw_frags[idx + 1].text
-                        if idx + 1 < len(raw_frags) and raw_frags[idx + 1].zone == f.zone
-                        else raw_frags[idx - 1].text
-                    )
+                    neighbors = [j for j in (idx + 1, idx - 1)
+                                 if 0 <= j < len(raw_frags) and raw_frags[j].zone == f.zone]
+                    if not neighbors:
+                        continue
+                    nb_text = raw_frags[neighbors[0]].text
                     pair_indices.append(idx)
                     pair_texts.append(f"{f.text} {nb_text}")
 
@@ -253,10 +249,9 @@ class TextAIDetector:
                 # Подмешиваем контекст соседа только если короткое предложение написано чисто (без разговорного сленга)
                 _, fdict_short = extract_fragment_features(raw_frags[idx].text)
                 if self._human_edit_penalty(raw_frags[idx].text, fdict_short) == 0.0:
-                    neural_frag_probs[idx] = 0.45 * neural_frag_probs[idx] + 0.55 * p_pair
+                    neural_frag_probs[idx] = 0.75 * neural_frag_probs[idx] + 0.25 * p_pair
 
-        is_ru = parsed.language != "en"
-        w_neural = 0.72 if is_ru else 0.50
+        w_neural = 0.72
         doc_prob = (
             (w_neural * neural_doc_prob + (1.0 - w_neural) * ml_doc_prob)
             if neural_doc_prob is not None
@@ -307,12 +302,15 @@ class TextAIDetector:
             ml_frag_probs = [float(p) for p in self.frag_clf.predict_proba(X_frag)[:, 1]]
 
             if neural_frag_probs and len(neural_frag_probs) == len(ml_frag_probs):
-                w_frag_neural = 0.75 if is_ru else 0.55
+                w_frag_neural = 0.75
                 raw_probs = []
                 for fspan, np_p, ml_p, (_, fdict) in zip(
                     raw_frags, neural_frag_probs, ml_frag_probs, f_vecs_and_dicts
                 ):
-                    p_mix = w_frag_neural * np_p + (1.0 - w_frag_neural) * ml_p
+                    # На теме и подписи мало контекста для документного BERT.
+                    # Здесь больше доверяем модели, обученной на коротких зонах.
+                    weight = w_frag_neural if fspan.zone == "body" else 0.30
+                    p_mix = weight * np_p + (1.0 - weight) * ml_p
                     p_adj = p_mix - self._human_edit_penalty(fspan.text, fdict)
                     if doc_boost > 0.0 and any(ch in fspan.text for ch in ("—", "«", "»", "→", ":")):
                         p_adj += doc_boost * 0.85
@@ -320,7 +318,16 @@ class TextAIDetector:
             else:
                 raw_probs = ml_frag_probs
 
-            smoothed_probs, viterbi_states = self._viterbi_smooth(raw_probs)
+            # Граница зоны разрывает цепочку. Подпись не должна менять
+            # авторство последней фразы в теле письма.
+            smoothed_probs, viterbi_states = [], []
+            start = 0
+            for stop in range(1, len(raw_frags) + 1):
+                if stop == len(raw_frags) or raw_frags[stop].zone != raw_frags[start].zone:
+                    probs, states = self._viterbi_smooth(raw_probs[start:stop])
+                    smoothed_probs.extend(probs)
+                    viterbi_states.extend(states)
+                    start = stop
 
             for idx, (fspan, prob, state, (_, fdict)) in enumerate(
                 zip(raw_frags, smoothed_probs, viterbi_states, f_vecs_and_dicts)
@@ -355,7 +362,7 @@ class TextAIDetector:
                 zone_probs[zname] = round(doc_prob, 4)
 
         if frag_assessments:
-            # Взвешенное по длине среднее фрагментов отражает реальную долю ИИ в смешанном тексте
+            # Короткое приветствие должно влиять на индекс меньше основного абзаца.
             f_weights = [max(1, len(f.text)) for f in frag_assessments]
             char_weighted_mean = sum(
                 f.ai_probability * w for f, w in zip(frag_assessments, f_weights)
@@ -363,6 +370,16 @@ class TextAIDetector:
             combined_text_prob = 0.40 * doc_prob + 0.60 * char_weighted_mean
         else:
             combined_text_prob = doc_prob
+
+        # На длинных EN-текстах есть достаточно материала для оценки повторов.
+        if not is_ru and getattr(self, "english", None) and len(WORD_RE.findall(text)) >= 40:
+            en_score = float(self.english.predict_proba([english_features(text)])[0, 1])
+            combined_text_prob = 0.65 * en_score + 0.35 * combined_text_prob
+            contribs.insert(0, FeatureContribution(
+                feature="english_style", label_ru="Английский текст, оценка по стилю",
+                value=round(en_score, 4), contribution=round(0.65 * (en_score - 0.5), 4),
+                direction="ai" if en_score >= 0.5 else "human",
+            ))
 
         if parsed.invisible_char_count > 0 or parsed.mixed_script_words > 0:
             combined_text_prob = min(0.99, combined_text_prob + 0.15)

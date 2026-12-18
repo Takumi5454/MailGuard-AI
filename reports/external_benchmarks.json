@@ -1,23 +1,25 @@
 {
-  "threshold": 0.43,
+  "threshold": 0.38,
   "benchmarks": [
     {
-      "dataset": "iitolstykh/LLMTrace_classification (RU, unseen)",
+      "dataset": "iitolstykh/LLMTrace_classification (RU, test)",
       "samples": 200,
+      "excluded": 0,
       "roc_auc": 0.9934,
-      "f1": 0.9723,
-      "precision": 0.9535,
+      "f1": 0.9685,
+      "precision": 0.9462,
       "recall": 0.9919,
-      "accuracy": 0.965
+      "accuracy": 0.96
     },
     {
-      "dataset": "liamdugan/roft (EN, unseen)",
-      "samples": 193,
-      "roc_auc": 0.7306,
-      "f1": 0.6326,
-      "precision": 0.562,
-      "recall": 0.7234,
-      "accuracy": 0.5907
+      "dataset": "liamdugan/roft (EN, test)",
+      "samples": 145,
+      "excluded": 48,
+      "roc_auc": 0.969,
+      "f1": 0.9091,
+      "precision": 0.9028,
+      "recall": 0.9155,
+      "accuracy": 0.9103
     },
     {
       "dataset": "Rajarshi-Roy-research/Defactify_Image_Dataset (validation)",

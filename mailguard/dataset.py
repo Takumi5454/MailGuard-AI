@@ -417,7 +417,9 @@ def _generate_one_record(
         )
         label = 1
         gen_method = "full_ai"
-        gen_model = rng.choice(["gpt-4o", "qwen2.5-14b", "claude-3.5"])
+        # Сохраняем последовательность выборок старого генератора при seed=42.
+        rng.randrange(3)
+        gen_model = "template"
         ai_sentence_texts = [subject, greeting] + sents + [closing]
         ai_zones = ["subject", "greeting", "body", "closing"]
         has_html = rng.random() < 0.80
@@ -437,7 +439,9 @@ def _generate_one_record(
         closing = rng.choice(["Thanks,\nSam"] if is_en else RU_HUMAN_CLOSINGS)
         label = 1
         gen_method = "partial_ai_edit"
-        gen_model = rng.choice(["gpt-4o", "qwen2.5-14b", "llama-3.1-70b"])
+        # Сохраняем последовательность выборок старого генератора при seed=42.
+        rng.randrange(3)
+        gen_model = "template"
         ai_sentence_texts = list(a_sents)
         ai_zones = ["body"]
         has_html = rng.random() < 0.60
@@ -549,6 +553,11 @@ def generate_dataset(
         cat = categories[i % len(categories)]
         lang = "en" if (cat != "human_marketing" and i % 5 == 0) else "ru"
         rec = _generate_one_record(i + 1, cat, lang, rng, np_rng)
+        spans = rec["ai_char_spans"]
+        if bool(spans) != bool(rec["label"]) or any(
+            not 0 <= a < b <= len(rec["text_clean"]) for a, b in spans
+        ):
+            raise ValueError(f"Ошибка разметки {rec['file_id']}")
         raw_records.append(rec)
 
     dedup_records = _deduplicate_records(raw_records, sim_threshold=0.97)
@@ -603,7 +612,7 @@ def generate_dataset(
     # CSV сводка
     csv_path = out_dir / "dataset.csv"
     with csv_path.open("w", encoding="utf-8", newline="") as cf:
-        writer = csv.DictWriter(cf, fieldnames=list(csv_rows[0].keys()))
+        writer = csv.DictWriter(cf, fieldnames=list(csv_rows[0].keys()), lineterminator="\n")
         writer.writeheader()
         writer.writerows(csv_rows)
 
@@ -623,7 +632,7 @@ def generate_dataset(
 
     # Схема разметки (ТЗ п. 4.1.2.4)
     schema = {
-        "dataset_version": "1.0.0",
+        "dataset_version": "1.0.1",
         "seed": seed,
         "total_generated": len(raw_records),
         "total_after_deduplication": len(dedup_records),
@@ -633,13 +642,22 @@ def generate_dataset(
             "label": "Бинарная метка: 0 = Human-Written, 1 = AI-Generated",
             "category": "human_corporate | human_marketing | ai_full | ai_partial",
             "generation_method": "human | human_marketing | full_ai | partial_ai_edit",
-            "generator_model": "Модель-генератор или none",
+            "generator_model": "template для имитации ИИ, none для контрольных шаблонов",
             "language": "ru | en",
             "ai_zones": "Перечень сгенерированных зон письма",
-            "ai_char_spans": "Символьные интервалы [start, end] сгенерированных фрагментов",
+            "ai_char_spans": "Символьные интервалы [start, end) сгенерированных фрагментов",
             "html_label": "0/1/null — метка HTML-разметки",
             "image_label": "0/1/null — метка изображения",
         },
     }
     (out_dir / "schema.json").write_text(json.dumps(schema, ensure_ascii=False, indent=2), encoding="utf-8")
+    # В архив попадают только созданные в этом запуске письма. Обходить
+    # весь data/ нельзя, там же могут находиться материалы заказчика.
+    from zipfile import ZipFile, ZIP_DEFLATED
+    with ZipFile(out_dir / "synthetic.zip", "w", ZIP_DEFLATED) as archive:
+        files = [csv_path, out_dir / "schema.json"]
+        files.extend(splits_dir / f"{name}.jsonl" for name in splits)
+        files.extend(eml_dir / item["file_id"] for item in dedup_records)
+        for path in files:
+            archive.write(path, path.relative_to(out_dir).as_posix())
     return schema

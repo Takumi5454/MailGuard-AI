@@ -14,7 +14,7 @@
     </header>
 
     <div class="card">
-      <div class="mode-bar" role="tablist">
+      <div class="mode-bar" role="group" aria-label="Что проверить">
         <button class="mode-btn active" data-mode="eml">Файл .eml</button>
         <button class="mode-btn" data-mode="text">Текст</button>
         <button class="mode-btn" data-mode="html">HTML</button>
@@ -24,7 +24,7 @@
       <!-- EML -->
       <div id="mode-eml" class="mode-pane active">
         <div id="eml-dropzone" class="dropzone">
-          <div class="dropzone-main">Перетащите файл .eml или нажмите для выбора</div>
+          <div class="dropzone-main">Перетащите письмо (.eml или без расширения) или нажмите для выбора</div>
           <div class="dropzone-hint">Анализируются текст по фрагментам, HTML-разметка и вложенные изображения</div>
           <input id="eml-input" type="file" hidden />
         </div>
@@ -59,7 +59,7 @@
         <div class="actions">
           <button id="btn-analyze-html" class="btn">Проверить HTML</button>
           <button id="btn-html-ai" class="btn-ghost">Пример: HTML от LLM</button>
-          <button id="btn-html-esp" class="btn-ghost">Пример: реальная рассылка</button>
+          <button id="btn-html-esp" class="btn-ghost">Пример рассылки</button>
         </div>
       </div>
 
@@ -67,12 +67,13 @@
       <div id="mode-image" class="mode-pane">
         <div id="img-dropzone" class="dropzone">
           <div class="dropzone-main">Перетащите изображение (PNG / JPEG / WEBP) или нажмите для выбора</div>
-          <div class="dropzone-hint">Проверка нейросетью (ViT), EXIF, C2PA-метаданных и 2D FFT-спектра</div>
+          <div class="dropzone-hint">Проверка нейросетью (Swin), EXIF, C2PA-метаданных и 2D FFT-спектра</div>
           <input id="img-input" type="file" accept="image/*" hidden />
         </div>
       </div>
     </div>
 
+    <p id="status" role="status"></p>
     <div id="result-area" class="hidden"></div>
   </div>
 

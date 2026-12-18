@@ -27,6 +27,7 @@ class FeatureContribution(BaseModel):
 
 
 class FragmentAssessment(BaseModel):
+    # Индексы относятся к full_text. Конец диапазона в срез не входит.
     index: int
     zone: str
     text: str
@@ -71,6 +72,8 @@ class ImageAssessment(BaseModel):
 
 
 class ModelBreakdown(BaseModel):
+    # Для отсутствующих HTML и картинок возвращаем null. Нулевой балл
+    # означал бы, что модель действительно проверила содержимое.
     text_probability: float
     html_probability: Optional[float] = None
     image_probability: Optional[float] = None

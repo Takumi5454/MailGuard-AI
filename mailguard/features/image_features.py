@@ -135,6 +135,8 @@ def extract_image_features(
     meta_info["camera_exif_present"] = len(camera_hits) >= 2
     if "Model" in exif_dict or "Make" in exif_dict:
         meta_info["camera_model"] = f"{exif_dict.get('Make', '')} {exif_dict.get('Model', '')}".strip()
+    # Контейнер происхождения встречается и в фотографиях с камеры.
+    raw_matches.difference_update({"c2pa", "jumbf"})
     meta_info["ai_markers_found"] = sorted(raw_matches)
 
     # 4. Анализ пикселей (масштабируем до 256x256 для быстрого и стабильного FFT)

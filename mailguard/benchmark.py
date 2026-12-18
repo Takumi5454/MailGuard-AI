@@ -13,10 +13,32 @@ from mailguard.config import settings
 from mailguard.models.ensemble import MailGuardPipeline
 
 
-def _eval_text_jsonl(pipe: MailGuardPipeline, path: Path, name: str) -> Dict[str, Any]:
+def _test_rows(path: Path):
     rows = [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    y_true: List[int] = []
-    scores: List[float] = []
+    # Отсеиваем пересечения только здесь. Обучение не читает тестовые файлы.
+    sources = ["roft_train.jsonl"] if path.name.startswith("roft") else [
+        "llmtrace_real.jsonl", "llmtrace_intervals.jsonl"
+    ]
+    def key(row):
+        return " ".join(row["text"].casefold().split())
+
+    seen = set()
+    for source in sources:
+        train = path.with_name(source)
+        if train.exists():
+            seen.update(key(json.loads(line)) for line in train.read_text().splitlines() if line.strip())
+    clean = []
+    for r in rows:
+        if key(r) in seen:
+            continue
+        seen.add(key(r))
+        clean.append({**r, "text": r["text"].replace("_SEP_", "\n")})
+    return clean, len(rows) - len(clean)
+
+
+def _eval_text_jsonl(pipe: MailGuardPipeline, path: Path, name: str) -> Dict[str, Any]:
+    rows, excluded = _test_rows(path)
+    y_true, scores = [], []
     for r in rows:
         res = pipe.analyze_text(r["text"])
         y_true.append(int(r["label"]))
@@ -26,7 +48,8 @@ def _eval_text_jsonl(pipe: MailGuardPipeline, path: Path, name: str) -> Dict[str
     p = (s >= pipe.decision_threshold).astype(int)
     return {
         "dataset": name,
-        "samples": len(rows),
+        "samples": len(y_true),
+        "excluded": excluded,
         "roc_auc": round(float(roc_auc_score(y, s)), 4),
         "f1": round(float(f1_score(y, p, zero_division=0)), 4),
         "precision": round(float(precision_score(y, p, zero_division=0)), 4),
@@ -40,7 +63,7 @@ def _eval_defactify_images(pipe: MailGuardPipeline, meta_path: Path) -> Dict[str
     y_true: List[int] = []
     scores: List[float] = []
     for it in items:
-        fpath = Path(it["file"])
+        fpath = meta_path.parent.parent / it["file"]
         if not fpath.exists():
             continue
         res = pipe.analyze_image(fpath.read_bytes(), filename=fpath.name)
@@ -71,11 +94,11 @@ def run_external_benchmarks() -> Dict[str, Any]:
 
     llm_test = d_dir / "llmtrace_test_real.jsonl"
     if llm_test.exists():
-        results.append(_eval_text_jsonl(pipe, llm_test, "iitolstykh/LLMTrace_classification (RU, unseen)"))
+        results.append(_eval_text_jsonl(pipe, llm_test, "iitolstykh/LLMTrace_classification (RU, test)"))
 
     roft_test = d_dir / "roft_test.jsonl"
     if roft_test.exists():
-        results.append(_eval_text_jsonl(pipe, roft_test, "liamdugan/roft (EN, unseen)"))
+        results.append(_eval_text_jsonl(pipe, roft_test, "liamdugan/roft (EN, test)"))
 
     def_meta = d_dir / "defactify_val.json"
     if def_meta.exists():
@@ -90,6 +113,8 @@ def run_external_benchmarks() -> Dict[str, Any]:
         "# Внешний бенчмарк на реальных открытых датасетах",
         "",
         f"- **Калиброванный порог:** `{pipe.decision_threshold}`",
+        "",
+        "Из текста исключены повторы внутри test и точные совпадения с локальным train после нормализации регистра и пробелов. Разделитель RoFT заменён переносом строки.",
         "",
         "| Датасет | Примеров | ROC-AUC | F1 | Precision | Recall | Accuracy |",
         "|---|---:|---:|---:|---:|---:|---:|",

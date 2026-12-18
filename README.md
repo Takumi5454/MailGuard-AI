@@ -1,92 +1,62 @@
-# MailGuard AI — Система детекции AI-assisted писем
+# MailGuard AI · Doctor Web DW-1
 
-Прототип аналитической системы для автоматизированного выявления использования генеративного ИИ при создании или модификации электронных писем (`.eml`), включая анализ текста с локализацией фрагментов, HTML-разметки и изображений.
+Локальный прототип для аналитика SOC. По письму EML он оценивает признаки генерации текста, HTML и изображений, выделяет фрагменты и возвращает объяснение на русском. Индекс отражает оценку модели. Для блокировки спама и установления авторства нужны дополнительные основания.
 
-## Возможности (3 обученные модели + единый ансамбль)
+## Запуск
 
-1. **Модель 1 — Текст и локализация фрагментов (`mailguard/models/text_model.py`):**
-   - Нейросетевой бэкенд **RuBERT** (`toiletsandpaper/russian-ai-text-detector-bert`, локально в `artifacts/hf_models/text_bert`) + интерпретируемый стилометрический классификатор (`LogisticRegression`).
-   - Фрагментная разметка предложений (ИИ / Человек) с линейно-цепным Viterbi-сглаживанием (аналог CRF), символьными границами `[char_start, char_end]` и подсветкой слов-маркеров прямо в тексте.
-2. **Модель 2 — HTML-разметка (`mailguard/models/html_model.py`):**
-   - Классификация структуры DOM (последовательности тегов/классов + 20 структурных признаков).
-   - Отличает чистые LLM-шаблоны (`email-container`, `cta-button`, `<!-- Header Section -->`) от писем реальных почтовых клиентов и легитимных маркетинговых рассылок (ESP / MSO / таблицы / UTM).
-3. **Модель 3 — Изображения (`mailguard/models/image_model.py`):**
-   - Предобученная Vision-нейросеть **Swin/ViT** (`Organika/sdxl-detector`, локально в `artifacts/hf_models/image_vit`).
-   - Форензик-анализ метаданных (EXIF камеры, маркеры C2PA / Stable Diffusion / Midjourney / DALL-E), 2D FFT-спектр и шумовой остаток Лапласиана (`LogisticRegression + RandomForest`).
-4. **Единый ансамбль, объяснимость и интерфейсы:**
-   - Адаптивное объединение оценок 3 моделей (с опциональным подключением локальной OpenAI-совместимой LLM через `.env`).
-   - Автоматическая генерация объяснения на русском языке для аналитика SOC и машиночитаемый JSON (ТЗ п. 4.1.6).
-   - **Веб-сайт + FastAPI (`/docs`)**, **CLI (`python -m mailguard`)**, **Python API** и **Docker**.
-
-## Быстрый старт
-
-### 1. Запуск веб-сайта и FastAPI сервера (для демонстрации)
+Проверено на macOS с Python 3.13.7. Для сохранённых моделей нужна версия scikit-learn из requirements.txt. При чистой установке используйте Python 3.12 или 3.13.
 
 ```bash
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m mailguard serve --host 127.0.0.1 --port 8000
 ```
 
-После запуска откройте в браузере:
-- **Веб-интерфейс:** http://127.0.0.1:8000
-- **Swagger UI (FastAPI):** http://127.0.0.1:8000/docs
-
-### 2. Полное воспроизведение обучения и метрик (CLI)
+В настроенном окружении достаточно последней команды или `./start.sh` на Mac. [Сайт](http://127.0.0.1:8000) и [Swagger](http://127.0.0.1:8000/docs) работают на одном порту. Сначала прогрейте детекторы на первом демописьме. Веса BERT и Swin загружаются с Hugging Face при отсутствии локального кеша. При ошибке загрузки соответствующий канал продолжает работать на классических моделях. Результаты такого запуска отличаются от отчёта.
 
 ```bash
-# 1. Генерация и дедупликация датасета (train/val/test)
-.venv/bin/python -m mailguard generate-data --n-samples 360 --seed 42
+.venv/bin/python -m mailguard analyze demo_files/eml/2_ai_partial_rewritten.eml -o outputs/result.json
+.venv/bin/python -m mailguard analyze-dir demo_files/eml -o outputs/batch
+.venv/bin/python -m mailguard.case_report
+```
 
-# 2. Обучение 3 моделей и калибровка порога на val
+Последняя команда требует распакованный архив в `data/case1/emails/`. Она выводит только статистику. Для пакетного анализа с полным текстом используйте `analyze-dir data/case1/emails -o outputs/private`. Результаты содержат данные заказчика. Храните их локально. CLI сохраняет относительные каталоги и добавляет .json к полному имени, сводка лежит в summary.json.
+
+```python
+from pathlib import Path
+from mailguard.models.ensemble import MailGuardPipeline
+
+pipe = MailGuardPipeline.load()
+result = pipe.analyze_eml_file(Path("demo_files/eml/3_human_corporate.eml"))
+print(result.ai_index, result.verdict, result.explanation_ru)
+```
+
+## Воспроизведение
+
+```bash
+.venv/bin/python -m mailguard generate-data --n-samples 400 --seed 42
 .venv/bin/python -m mailguard train
-
-# 3. Расчёт всех метрик ТЗ на test и построение графиков (reports/)
 .venv/bin/python -m mailguard evaluate
-
-# 4. Анализ одного письма EML с сохранением JSON
-.venv/bin/python -m mailguard analyze data/samples/demo_ai_partial.eml -o outputs/result.json
-
-# 5. Пакетный анализ каталога писем
-.venv/bin/python -m mailguard analyze-dir data/samples -o outputs/batch
+.venv/bin/python -m mailguard.benchmark
+.venv/bin/python -m mailguard.mixed
+.venv/bin/python -m pytest -v
 ```
 
-### 3. Запуск тестов
+Генератор создаёт шаблонные письма и контрольные изображения, проверяет интервалы, удаляет близкие письма и сохраняет data/synthetic.zip. Состав после дедупликации — 238/79/80. У классов есть общие с обучением шаблоны, поэтому внутренние метрики завышают ожидаемое качество на новой почте. Demo предназначено для иллюстрации.
 
-```bash
-.venv/bin/pytest -v
-```
+Для повторения опубликованных чисел нужны именно локальные выгрузки в data/. В Git они исключены. Обучение использует llmtrace_real.jsonl, llmtrace_intervals.jsonl и roft_train.jsonl при их наличии. Внешняя проверка требует llmtrace_test_real.jsonl, roft_test.jsonl, defactify_val.json и defactify_val/. Источники — iitolstykh/LLMTrace, liamdugan/roft и Rajarshi-Roy-research/Defactify_Image_Dataset. Без внешних файлов train перезапишет модели облегчённым вариантом. На чистом клоне для демонстрации используйте готовые артефакты.
 
-### 4. Запуск в Docker
+## Как читать код
 
-```bash
-cp .env.example .env
-docker compose up --build
-```
+- `eml_parser.py` разбирает MIME и выделяет зоны. Границы [start, end) относятся к нормализованному full_text с темой. `schemas.py` описывает JSON.
+- `features/` содержит признаки текста, английского стиля, DOM и изображений. `models/text_model.py` объединяет TF-IDF и логистическую регрессию с RuBERT для русского и градиентным бустингом для длинного английского текста. Витерби с фиксированными переходами помогает на границе решения внутри зоны.
+- `models/html_model.py` анализирует теги, классы и комментарии. `models/image_model.py` объединяет Swin, EXIF, метаданные, 2D FFT и шум. Строка C2PA не подтверждает подлинность подписи. `models/neural_backends.py` загружает замороженные сети.
+- `models/ensemble.py` нормирует веса доступных каналов (0,55/0,25/0,20). `explainer.py` объясняет индексы. Вклад линейных признаков не является полным разложением ансамбля.
+- `dataset.py`, `train.py`, `evaluate.py` отвечают за данные, обучение и Таблицу 3. `benchmark.py`, `mixed.py`, `case_report.py` разделяют внешнюю классификацию, вставки и неразмеченную почту.
+- `config.py` читает .env, `cli.py` запускает команды, `api/app.py` обслуживает API и web/. Настройки порогов из calibration.json имеют приоритет. Опциональный --use-llm принимает только loopback на машине процесса. Для режима без нейросетей задайте MAILGUARD_FEATURES_ONLY=1.
 
-## Структура проекта
+## Docker
 
-```text
-├── mailguard/                # Ядро системы (Python-библиотека и CLI)
-│   ├── config.py             # Конфигурация (.env, пороги, веса ансамбля)
-│   ├── schemas.py            # Единая JSON-схема результата (ТЗ п. 4.1.6)
-│   ├── eml_parser.py         # Парсер RFC 5322/MIME, зоны, фрагменты, маскировка
-│   ├── features/             # Извлечение признаков (текст, HTML, изображения)
-│   ├── models/               # 3 модели (RuBERT+ML, HTML, Swin/ViT+ML) и ансамбль
-│   ├── explainer.py          # Формирование объяснений на русском языке
-│   ├── dataset.py            # Генератор, дедупликатор и разбиение датасета
-│   ├── train.py              # Обучение и калибровка порогов на val
-│   ├── evaluate.py           # Расчёт метрик ТЗ и графики (reports/)
-│   ├── benchmark.py          # Внешний бенчмарк на LLMTrace, RoFT и Defactify
-│   └── cli.py                # Командная строка (`python -m mailguard`)
-├── api/app.py                # FastAPI бэкенд (/api/analyze/eml, /text, /html, /image)
-├── web/                      # Минималистичный веб-интерфейс
-├── demo_files/               # Готовые тестовые файлы (eml, text, html, images)
-├── artifacts/                # Обученные ML-модели и calibration.json
-├── reports/                  # Отчёты metrics.json, metrics_report.md и графики PNG
-├── tests/                    # Автотесты pytest
-├── Dockerfile                # Docker-образ (непривилегированный пользователь)
-├── docker-compose.yml        # Запуск через Docker Compose
-├── requirements.txt          # Зависимости Python
-└── start.sh                  # Быстрый запуск веб-интерфейса
-```
+`docker compose up --build` требует Compose с поддержкой необязательного env_file. Образ исполняется от appuser, слушает локальный порт 8000, не содержит закрытых данных и кеша сетей. При первом запуске нужен доступ к весам или локальный кеш в /app/artifacts/hf_models. Для секретов используйте локальный .env. Docker на машине аудита отсутствовал, сборка не проверена.
 
-> **Примечание для GitHub:** тяжёлые веса нейросетей HuggingFace (`artifacts/hf_models/`) и сгенерированный обучающий датасет (`data/eml/`) исключены в `.gitignore`, чтобы репозиторий оставался лёгким. При первом запуске после клонирования веса автоматически скачиваются с HuggingFace Hub.
+См. [метрики](reports/metrics_report.md), [внешнюю оценку](reports/external_benchmarks.md) и [вставки](reports/mixed.json).

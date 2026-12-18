@@ -272,7 +272,7 @@ def segment_zones_and_fragments(
     # Разбиение каждой зоны на предложения/фрагменты с точными символьными индексами
     # Не разрываем нумерованные списки ("1. Текст", "2. Текст") и отбрасываем пустую пунктуацию
     fragments: List[TextSpan] = []
-    sent_splitter = re.compile(r"(?<!\b\d)(?<!\b\d\d)(?<=[.!?…])\s+|\n+")
+    sent_splitter = re.compile(r"(?<!\b\d\.)(?<!\b\d\d\.)(?<=[.!?…])\s+|\n+")
     has_word_re = re.compile(r"[A-Za-zА-Яа-яЁё0-9]")
 
     zone_order = ["subject", "greeting", "body", "closing", "signature"]
@@ -354,53 +354,39 @@ def parse_eml_bytes(raw_bytes: bytes, file_id: str = "uploaded.eml") -> ParsedEm
     plain_parts: List[str] = []
     html_parts: List[str] = []
 
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.is_multipart():
-                continue
-            ctype = (part.get_content_type() or "").lower()
-            disp = (part.get_content_disposition() or "").lower()
-            filename = _decode_mime_header(part.get_filename()) if part.get_filename() else ""
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        ctype = (part.get_content_type() or "").lower()
+        disp = (part.get_content_disposition() or "").lower()
+        filename = _decode_mime_header(part.get_filename()) if part.get_filename() else ""
 
-            try:
-                payload = part.get_payload(decode=True)
-            except Exception as exc:
-                parsed.parse_warnings.append(f"Не удалось декодировать часть {ctype}: {exc}")
-                continue
-
-            if payload is None:
-                continue
-
-            if ctype.startswith("image/"):
-                cid = part.get("Content-ID")
-                is_inline = disp == "inline" or bool(cid)
-                img_name = filename or f"image_{len(parsed.images) + 1}.{ctype.split('/')[-1]}"
-                parsed.images.append(
-                    ExtractedImage(
-                        filename=img_name,
-                        content_type=ctype,
-                        data=payload,
-                        is_inline=is_inline,
-                        content_id=cid.strip("<>") if cid else None,
-                    )
-                )
-            elif ctype == "text/plain" and disp != "attachment":
-                plain_parts.append(_decode_payload_bytes(payload, part.get_content_charset()))
-            elif ctype == "text/html" and disp != "attachment":
-                html_parts.append(_decode_payload_bytes(payload, part.get_content_charset()))
-    else:
-        ctype = (msg.get_content_type() or "text/plain").lower()
         try:
-            payload = msg.get_payload(decode=True)
+            payload = part.get_payload(decode=True)
         except Exception as exc:
-            payload = None
-            parsed.parse_warnings.append(f"Ошибка декодирования тела: {exc}")
-        if payload:
-            decoded = _decode_payload_bytes(payload, msg.get_content_charset())
-            if ctype == "text/html":
-                html_parts.append(decoded)
-            else:
-                plain_parts.append(decoded)
+            parsed.parse_warnings.append(f"Не удалось декодировать часть {ctype}: {exc}")
+            continue
+
+        if payload is None:
+            continue
+
+        if ctype.startswith("image/"):
+            cid = part.get("Content-ID")
+            is_inline = disp == "inline" or bool(cid)
+            img_name = filename or f"image_{len(parsed.images) + 1}.{ctype.split('/')[-1]}"
+            parsed.images.append(
+                ExtractedImage(
+                    filename=img_name,
+                    content_type=ctype,
+                    data=payload,
+                    is_inline=is_inline,
+                    content_id=cid.strip("<>") if cid else None,
+                )
+            )
+        elif ctype == "text/plain" and disp != "attachment":
+            plain_parts.append(_decode_payload_bytes(payload, part.get_content_charset()))
+        elif ctype == "text/html" and disp != "attachment":
+            html_parts.append(_decode_payload_bytes(payload, part.get_content_charset()))
 
     parsed.text_plain = "\n".join(p.strip() for p in plain_parts if p.strip())
     parsed.html_raw = "\n".join(h.strip() for h in html_parts if h.strip())
