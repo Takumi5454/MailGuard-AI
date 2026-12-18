@@ -110,16 +110,23 @@ def cmd_analyze(
 
 @app.command("analyze-dir")
 def cmd_analyze_dir(
-    input_dir: Path = typer.Argument(..., exists=True, file_okay=False, help="Каталог с файлами .eml"),
+    input_dir: Path = typer.Argument(..., exists=True, file_okay=False, help="Каталог с файлами писем EML (включая вложенные папки и файлы без расширения)"),
     output_dir: Path = typer.Option(Path("outputs/batch"), "--output-dir", "-o", help="Каталог для JSON-отчётов"),
     use_llm: bool = typer.Option(False, "--use-llm", help="Комбинировать с локальной LLM"),
 ) -> None:
     """Пакетный анализ каталога писем EML с пропуском повреждённых файлов и сохранением сводного JSON."""
     pipe = MailGuardPipeline.load()
     output_dir.mkdir(parents=True, exist_ok=True)
-    eml_files = sorted(input_dir.glob("*.eml"))
+    eml_files = sorted(
+        p
+        for p in input_dir.rglob("*")
+        if p.is_file()
+        and not p.name.startswith(".")
+        and "__MACOSX" not in p.parts
+        and p.suffix.lower() not in (".pdf", ".zip", ".7z", ".json", ".csv", ".md", ".png", ".jpg")
+    )
     if not eml_files:
-        console.print(f"[yellow]Файлы .eml не найдены в {input_dir}[/yellow]")
+        console.print(f"[yellow]Файлы писем не найдены в {input_dir}[/yellow]")
         raise typer.Exit(code=1)
 
     summary_items = []

@@ -19,4 +19,5 @@ data/llmtrace_*.jsonl
 data/roft_*.jsonl
 data/defactify_val/
 data/defactify_val.json
+data/case1/
 outputs/
